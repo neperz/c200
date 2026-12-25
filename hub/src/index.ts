@@ -793,6 +793,16 @@ if (fs.existsSync(WEB_DIR)) {
   app.use(express.static(WEB_DIR, { index: false }));
 }
 
+const shutdown = () => {
+  storageRecorder.stop();
+  patrolManager.stop();
+  soundDetector.stop();
+  stopActiveAudio();
+  process.exit(0);
+};
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
+
 app.listen(PORT, '0.0.0.0', () => {
   const lanIp = getLanIp();
   console.log(`C200 Hub rodando em:`);

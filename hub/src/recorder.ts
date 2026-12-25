@@ -136,12 +136,16 @@ class StorageRecorder {
     if (this.motionWatcher) return;
     const settings = loadSettings();
     const rtspUrl = getRtspUrl(settings, 'stream2');
-    const threshold =
+    const W = 64;
+    const H = 36;
+    const frameBytes = W * H;
+    // Percentage of changed pixels (luma delta > 18) required to trigger motion
+    const pctThreshold =
       settings.motionSensitivity === 'high'
-        ? 0.015
+        ? 0.8
         : settings.motionSensitivity === 'low'
-          ? 0.06
-          : 0.03;
+          ? 5.0
+          : 2.0;
 
     const args = [
       '-hide_banner',
@@ -152,20 +156,44 @@ class StorageRecorder {
       '-i',
       rtspUrl,
       '-vf',
-      `fps=2,scale=160:90,select='gt(scene,${threshold})',metadata=print:file=-`,
+      `fps=2,scale=${W}:${H},format=gray`,
       '-an',
       '-f',
-      'null',
-      '-',
+      'rawvideo',
+      'pipe:1',
     ];
 
     const watcher = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
     this.motionWatcher = watcher;
 
+    let buf = Buffer.alloc(0);
+    let prevFrame: Buffer | null = null;
+    let consecutiveHits = 0;
+
     watcher.stdout.on('data', (chunk: Buffer) => {
-      const text = chunk.toString();
-      if (text.includes('lavfi.scene_score')) {
-        this.onMotionDetected();
+      buf = Buffer.concat([buf, chunk]);
+      while (buf.length >= frameBytes) {
+        const frame = buf.subarray(0, frameBytes);
+        buf = buf.subarray(frameBytes);
+
+        if (prevFrame) {
+          let changed = 0;
+          for (let i = 0; i < frameBytes; i++) {
+            if (Math.abs(frame[i] - prevFrame[i]) > 18) changed++;
+          }
+          const changedPct = (changed / frameBytes) * 100;
+          if (changedPct >= pctThreshold) {
+            consecutiveHits++;
+            // Require 2 consecutive frames (~1s) or strong burst (>= 2x threshold) to avoid single-frame noise
+            if (consecutiveHits >= 2 || changedPct >= pctThreshold * 2.2) {
+              console.log(`[motion] detected changedPct=${changedPct.toFixed(2)}% (threshold=${pctThreshold}%)`);
+              this.onMotionDetected();
+            }
+          } else {
+            consecutiveHits = 0;
+          }
+        }
+        prevFrame = Buffer.from(frame);
       }
     });
 
@@ -252,6 +280,13 @@ class StorageRecorder {
     proc.on('exit', () => {
       if (this.proc === proc) {
         this.proc = null;
+        try {
+          if (fs.existsSync(outPath) && fs.statSync(outPath).size < 10_000) {
+            fs.unlinkSync(outPath);
+          }
+        } catch {
+          // ignore
+        }
         this.generateMissingThumbnails().catch(() => {});
       }
     });
