@@ -191,7 +191,7 @@ export async function launchTvApp(appId: string, metaUrl?: string): Promise<void
     },
   });
   ws.send(payload);
-  await new Promise((r) => setTimeout(r, 300));
+  await new Promise((r) => setTimeout(r, 1200));
   ws.close();
 }
 
@@ -211,7 +211,7 @@ export function getWifiIpForTv(): string {
 
 export async function openCameraOnTv(port = 8787): Promise<string> {
   const hostIp = getWifiIpForTv();
-  const url = `http://${hostIp}:${port}`;
+  const url = `http://${hostIp}:${port}/tv`;
   await launchTvApp('org.tizen.browser', url);
   return url;
 }

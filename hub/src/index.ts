@@ -780,6 +780,49 @@ app.put('/api/settings', (req, res) => {
   res.json({ ok: true, settings: getPublicSettings() });
 });
 
+// Ultra-light pure-HTML TV Monitor Wall (for Samsung Tizen Browser — zero WASM, instant load!)
+app.get('/tv', (_req, res) => {
+  const cams = getPublicCameras();
+  const cols = cams.length <= 1 ? 1 : cams.length <= 4 ? 2 : 3;
+  const tiles = cams
+    .map(
+      (c) => `
+    <div class="tile">
+      <img src="/api/cameras/${encodeURIComponent(c.id)}/mjpeg${cams.length > 1 ? '?quality=mosaic' : ''}" alt="${c.name}" />
+      <div class="hud"><span class="dot"></span> <b>${c.name}</b> <span class="ip">${c.ip}</span></div>
+    </div>`,
+    )
+    .join('');
+
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(`<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>C200 Vision — Monitor TV</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#060a14;color:#f8fafc;font-family:-apple-system,system-ui,sans-serif;overflow:hidden}
+  .grid{display:grid;grid-template-columns:repeat(${cols},1fr);gap:8px;width:100vw;height:100vh;padding:8px}
+  .tile{position:relative;background:#0e1529;border-radius:16px;overflow:hidden;border:1px solid rgba(34,211,238,.25);display:flex;align-items:center;justify-content:center}
+  .tile img{width:100%;height:100%;object-fit:contain;background:#000}
+  .hud{position:absolute;top:14px;left:14px;background:rgba(0,0,0,.68);padding:8px 14px;border-radius:999px;font-size:18px;display:flex;align-items:center;gap:8px;border:1px solid rgba(255,255,255,.15)}
+  .dot{width:10px;height:10px;border-radius:50%;background:#fb7185;display:inline-block}
+  .ip{opacity:.65;font-size:14px}
+  .clock{position:fixed;top:16px;right:20px;background:rgba(0,0,0,.68);padding:8px 16px;border-radius:999px;font-size:20px;font-weight:700;color:#22d3ee;border:1px solid rgba(34,211,238,.4)}
+</style>
+</head>
+<body>
+  <div class="grid">${tiles}</div>
+  <div class="clock" id="clk">--:--:--</div>
+  <script>
+    setInterval(()=>{const d=new Date();document.getElementById('clk').textContent=d.toLocaleTimeString('pt-BR');},1000);
+  </script>
+</body>
+</html>`);
+});
+
 // Serve built Web SPA locally (avoids HTTPS mixed-content when using on LAN)
 const WEB_DIR = path.resolve(HUB_ROOT, '..', 'docs');
 if (fs.existsSync(WEB_DIR)) {
