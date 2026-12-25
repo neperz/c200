@@ -299,6 +299,8 @@ app.put('/api/settings', (req, res) => {
     'cameraUser',
     'cameraPass',
     'recordingEnabled',
+    'recordingMode',
+    'motionSensitivity',
     'segmentSeconds',
     'retentionDays',
     'maxStorageGb',
@@ -333,7 +335,9 @@ app.put('/api/settings', (req, res) => {
     prev.streamPath !== next.streamPath ||
     prev.cameraUser !== next.cameraUser ||
     prev.cameraPass !== next.cameraPass ||
-    prev.storagePath !== next.storagePath
+    prev.storagePath !== next.storagePath ||
+    prev.recordingMode !== next.recordingMode ||
+    prev.motionSensitivity !== next.motionSensitivity
   ) {
     liveStreamHub.restart();
     storageRecorder.restart();

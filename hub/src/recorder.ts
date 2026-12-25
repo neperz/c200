@@ -34,24 +34,52 @@ export interface TimelineItem {
 
 class StorageRecorder {
   private proc: ChildProcess | null = null;
+  private motionWatcher: ChildProcess | null = null;
+  private motionCooldownTimer: NodeJS.Timeout | null = null;
+  private motionMaxTimer: NodeJS.Timeout | null = null;
+  private lastMotionAt = 0;
   private isStopping = false;
   private thumbScanInterval: NodeJS.Timeout | null = null;
   private cleanupInterval: NodeJS.Timeout | null = null;
 
   public getStatus() {
     const stats = this.getStorageStats();
+    const settings = loadSettings();
     return {
-      recording: this.proc !== null,
+      recording: settings.recordingEnabled && (this.proc !== null || this.motionWatcher !== null),
+      activelyWriting: this.proc !== null,
+      recordingMode: settings.recordingMode,
+      motionDetected: Date.now() - this.lastMotionAt < 15000,
       ...stats,
     };
   }
 
   public start() {
-    if (this.proc) return;
     const settings = loadSettings();
     if (!settings.recordingEnabled) return;
-
     this.isStopping = false;
+
+    if (settings.recordingMode === 'motion') {
+      this.startMotionWatcher();
+    } else {
+      this.startContinuous();
+    }
+
+    if (!this.thumbScanInterval) {
+      this.thumbScanInterval = setInterval(() => {
+        this.generateMissingThumbnails().catch(() => {});
+      }, 15000);
+    }
+    if (!this.cleanupInterval) {
+      this.cleanupInterval = setInterval(() => {
+        this.enforceRetention();
+      }, 5 * 60 * 1000);
+    }
+  }
+
+  private startContinuous() {
+    if (this.proc) return;
+    const settings = loadSettings();
     const { recordingsDir } = getStorageDirs(settings);
     const rtspUrl = getRtspUrl(settings);
     const outPattern = path.join(recordingsDir, '%Y-%m-%d_%H-%M-%S.mp4');
@@ -91,26 +119,143 @@ class StorageRecorder {
     proc.on('exit', () => {
       if (this.proc === proc) {
         this.proc = null;
-        if (!this.isStopping && loadSettings().recordingEnabled) {
-          setTimeout(() => this.start(), 5000);
+        const cur = loadSettings();
+        if (!this.isStopping && cur.recordingEnabled && cur.recordingMode === 'continuous') {
+          setTimeout(() => this.startContinuous(), 5000);
         }
       }
     });
+  }
 
-    if (!this.thumbScanInterval) {
-      this.thumbScanInterval = setInterval(() => {
-        this.generateMissingThumbnails().catch(() => {});
-      }, 15000);
+  private startMotionWatcher() {
+    if (this.motionWatcher) return;
+    const settings = loadSettings();
+    const rtspUrl = getRtspUrl(settings, 'stream2');
+    const threshold =
+      settings.motionSensitivity === 'high'
+        ? 0.015
+        : settings.motionSensitivity === 'low'
+          ? 0.06
+          : 0.03;
+
+    const args = [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-rtsp_transport',
+      'tcp',
+      '-i',
+      rtspUrl,
+      '-vf',
+      `fps=2,scale=160:90,select='gt(scene,${threshold})',metadata=print:file=-`,
+      '-an',
+      '-f',
+      'null',
+      '-',
+    ];
+
+    const watcher = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    this.motionWatcher = watcher;
+
+    watcher.stdout.on('data', (chunk: Buffer) => {
+      const text = chunk.toString();
+      if (text.includes('lavfi.scene_score')) {
+        this.onMotionDetected();
+      }
+    });
+
+    watcher.on('exit', () => {
+      if (this.motionWatcher === watcher) {
+        this.motionWatcher = null;
+        const cur = loadSettings();
+        if (!this.isStopping && cur.recordingEnabled && cur.recordingMode === 'motion') {
+          setTimeout(() => this.startMotionWatcher(), 5000);
+        }
+      }
+    });
+  }
+
+  private onMotionDetected() {
+    this.lastMotionAt = Date.now();
+    if (!this.proc) {
+      this.startMotionClip();
     }
-    if (!this.cleanupInterval) {
-      this.cleanupInterval = setInterval(() => {
-        this.enforceRetention();
-      }, 5 * 60 * 1000);
+    if (this.motionCooldownTimer) clearTimeout(this.motionCooldownTimer);
+    this.motionCooldownTimer = setTimeout(() => {
+      this.stopMotionClip();
+    }, 15000);
+  }
+
+  private startMotionClip() {
+    if (this.proc) return;
+    const settings = loadSettings();
+    const { recordingsDir } = getStorageDirs(settings);
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const filename = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}.mp4`;
+    const outPath = path.join(recordingsDir, filename);
+    const rtspUrl = getRtspUrl(settings);
+
+    const proc = spawn(
+      'ffmpeg',
+      [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-rtsp_transport',
+        'tcp',
+        '-i',
+        rtspUrl,
+        '-c:v',
+        'copy',
+        '-c:a',
+        'aac',
+        '-ar',
+        '16000',
+        '-movflags',
+        '+faststart',
+        '-y',
+        outPath,
+      ],
+      { stdio: ['ignore', 'ignore', 'pipe'] },
+    );
+
+    this.proc = proc;
+    if (this.motionMaxTimer) clearTimeout(this.motionMaxTimer);
+    const maxMs = Math.max(20, settings.segmentSeconds) * 2000;
+    this.motionMaxTimer = setTimeout(() => {
+      this.stopMotionClip();
+    }, maxMs);
+
+    proc.on('exit', () => {
+      if (this.proc === proc) {
+        this.proc = null;
+        this.generateMissingThumbnails().catch(() => {});
+      }
+    });
+  }
+
+  private stopMotionClip() {
+    if (this.motionCooldownTimer) {
+      clearTimeout(this.motionCooldownTimer);
+      this.motionCooldownTimer = null;
+    }
+    if (this.motionMaxTimer) {
+      clearTimeout(this.motionMaxTimer);
+      this.motionMaxTimer = null;
+    }
+    if (this.proc) {
+      this.proc.kill('SIGINT');
     }
   }
 
   public stop() {
     this.isStopping = true;
+    this.stopMotionClip();
+    if (this.motionWatcher) {
+      this.motionWatcher.kill('SIGTERM');
+      this.motionWatcher = null;
+    }
     if (this.proc) {
       this.proc.kill('SIGINT');
       this.proc = null;

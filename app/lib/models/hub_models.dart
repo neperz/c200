@@ -214,6 +214,8 @@ class HubSettingsModel {
   String cameraIp;
   String streamPath;
   bool recordingEnabled;
+  String recordingMode; // motion | continuous
+  String motionSensitivity; // low | medium | high
   int segmentSeconds;
   int retentionDays;
   int maxStorageGb;
@@ -235,11 +237,13 @@ class HubSettingsModel {
     this.cameraIp = '192.168.15.113',
     this.streamPath = 'stream2',
     this.recordingEnabled = true,
+    this.recordingMode = 'motion',
+    this.motionSensitivity = 'medium',
     this.segmentSeconds = 30,
-    this.retentionDays = 7,
-    this.maxStorageGb = 10,
-    this.storageMode = 'local',
-    this.storagePath = '',
+    this.retentionDays = 15,
+    this.maxStorageGb = 100,
+    this.storageMode = 'network',
+    this.storagePath = '/Volumes/SentomaruDados',
     this.geminiModel = 'gemini-2.5-flash',
     this.whatsappDefaultNumber = '',
     this.smtpHost = 'smtp.gmail.com',
@@ -257,6 +261,8 @@ class HubSettingsModel {
         cameraIp: (j['cameraIp'] ?? '192.168.15.113').toString(),
         streamPath: (j['streamPath'] ?? 'stream2').toString(),
         recordingEnabled: j['recordingEnabled'] != false,
+        recordingMode: (j['recordingMode'] ?? 'motion').toString(),
+        motionSensitivity: (j['motionSensitivity'] ?? 'medium').toString(),
         segmentSeconds: (j['segmentSeconds'] as num? ?? 30).toInt(),
         retentionDays: (j['retentionDays'] as num? ?? 7).toInt(),
         maxStorageGb: (j['maxStorageGb'] as num? ?? 10).toInt(),

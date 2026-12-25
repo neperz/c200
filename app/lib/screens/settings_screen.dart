@@ -25,7 +25,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _storagePathCtrl;
 
   String _streamPath = 'stream2';
-  String _storageMode = 'local';
+  String _storageMode = 'network';
+  String _recordingMode = 'motion';
+  String _motionSensitivity = 'medium';
   int _segmentSeconds = 30;
   int _retentionDays = 7;
   int _maxStorageGb = 10;
@@ -48,6 +50,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _storagePathCtrl = TextEditingController(text: s.storagePath);
     _streamPath = s.streamPath;
     _storageMode = s.storageMode;
+    _recordingMode = s.recordingMode;
+    _motionSensitivity = s.motionSensitivity;
     _segmentSeconds = s.segmentSeconds;
     _retentionDays = s.retentionDays;
     _maxStorageGb = s.maxStorageGb;
@@ -113,6 +117,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         'cameraName': _camNameCtrl.text.trim(),
         'cameraIp': _camIpCtrl.text.trim(),
         'streamPath': _streamPath,
+        'recordingMode': _recordingMode,
+        'motionSensitivity': _motionSensitivity,
         'segmentSeconds': _segmentSeconds,
         'retentionDays': _retentionDays,
         'maxStorageGb': _maxStorageGb,
@@ -410,6 +416,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ],
               const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _recordingMode,
+                decoration: const InputDecoration(labelText: 'Modo de gravação'),
+                items: const [
+                  DropdownMenuItem(value: 'motion', child: Text('🎯 Somente Movimento (economiza espaço)')),
+                  DropdownMenuItem(value: 'continuous', child: Text('🔴 Contínuo 24/7')),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _recordingMode = v);
+                },
+              ),
+              if (_recordingMode == 'motion') ...[
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: _motionSensitivity,
+                  decoration: const InputDecoration(labelText: 'Sensibilidade do movimento'),
+                  items: const [
+                    DropdownMenuItem(value: 'low', child: Text('Baixa (só movimentos grandes)')),
+                    DropdownMenuItem(value: 'medium', child: Text('Média (recomendado)')),
+                    DropdownMenuItem(value: 'high', child: Text('Alta (detecta pequenos movimentos)')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _motionSensitivity = v);
+                  },
+                ),
+              ],
+              const SizedBox(height: 10),
               DropdownButtonFormField<int>(
                 initialValue: _segmentSeconds,
                 decoration: const InputDecoration(labelText: 'Duração de cada clipe'),

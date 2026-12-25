@@ -12,6 +12,8 @@ export interface HubSettings {
   cameraUser?: string;
   cameraPass?: string;
   recordingEnabled: boolean;
+  recordingMode: 'motion' | 'continuous';
+  motionSensitivity: 'low' | 'medium' | 'high';
   segmentSeconds: number;
   retentionDays: number;
   maxStorageGb: number;
@@ -48,6 +50,8 @@ const DEFAULT_SETTINGS: HubSettings = {
   streamPath: 'stream2',
   keyFilePath: path.join(os.homedir(), 'c200.key'),
   recordingEnabled: true,
+  recordingMode: 'motion',
+  motionSensitivity: 'medium',
   segmentSeconds: 30,
   retentionDays: 7,
   maxStorageGb: 10,
