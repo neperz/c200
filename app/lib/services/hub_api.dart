@@ -697,7 +697,7 @@ class HubApi extends ChangeNotifier {
     final resp = await http
         .post(
           Uri.parse(resolveUrl('/api/talk/audio')),
-          headers: {'Content-Type': 'application/json'},
+          headers: _authHeaders(json: true),
           body: jsonEncode({
             'audioBase64': base64Encode(audioBytes),
             'ext': ext,
@@ -719,7 +719,7 @@ class HubApi extends ChangeNotifier {
     final resp = await http
         .post(
           Uri.parse(resolveUrl('/api/talk/tts')),
-          headers: {'Content-Type': 'application/json'},
+          headers: _authHeaders(json: true),
           body: jsonEncode({
             'text': text,
             'cameraId': _activeCameraId,

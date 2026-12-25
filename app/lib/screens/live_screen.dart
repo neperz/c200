@@ -730,54 +730,66 @@ class _LiveScreenState extends State<LiveScreen> {
                     ],
                   ),
                   const SizedBox(height: 10),
-                  GestureDetector(
-                    onTapDown: (_) => _startVoiceTalk(),
-                    onTapUp: (_) => _stopAndSendVoiceTalk(),
-                    onTapCancel: _stopAndSendVoiceTalk,
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 150),
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(16),
-                        color: _isRecordingVoice
-                            ? AppTheme.coral.withValues(alpha: 0.24)
-                            : AppTheme.cyan.withValues(alpha: 0.14),
-                        border: Border.all(
-                          color: _isRecordingVoice ? AppTheme.coral : AppTheme.cyan,
-                          width: 1.5,
+                  Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: _sendingVoice
+                          ? null
+                          : () {
+                              if (_isRecordingVoice) {
+                                _stopAndSendVoiceTalk();
+                              } else {
+                                _startVoiceTalk();
+                              }
+                            },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 150),
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(16),
+                          color: _isRecordingVoice
+                              ? AppTheme.coral.withValues(alpha: 0.24)
+                              : AppTheme.cyan.withValues(alpha: 0.14),
+                          border: Border.all(
+                            color: _isRecordingVoice ? AppTheme.coral : AppTheme.cyan,
+                            width: 1.5,
+                          ),
                         ),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          if (_sendingVoice)
-                            const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.cyan),
-                            )
-                          else
-                            Icon(
-                              _isRecordingVoice ? Icons.graphic_eq_rounded : Icons.mic_rounded,
-                              color: _isRecordingVoice ? AppTheme.coral : AppTheme.cyan,
-                            ),
-                          const SizedBox(width: 10),
-                          Flexible(
-                            child: Text(
-                              _sendingVoice
-                                  ? t('talk_sending')
-                                  : _isRecordingVoice
-                                      ? t('talk_recording')
-                                      : t('talk_hold'),
-                              style: TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 13.5,
-                                color: _isRecordingVoice ? AppTheme.coral : AppTheme.primaryText(context),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            if (_sendingVoice)
+                              const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.cyan),
+                              )
+                            else
+                              Icon(
+                                _isRecordingVoice ? Icons.stop_circle_rounded : Icons.mic_rounded,
+                                color: _isRecordingVoice ? AppTheme.coral : AppTheme.cyan,
+                              ),
+                            const SizedBox(width: 10),
+                            Flexible(
+                              child: Text(
+                                _sendingVoice
+                                    ? t('talk_sending')
+                                    : _isRecordingVoice
+                                        ? t('talk_recording')
+                                        : t('talk_hold'),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13.5,
+                                  color: _isRecordingVoice
+                                      ? AppTheme.coral
+                                      : AppTheme.primaryText(context),
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),

@@ -49,7 +49,7 @@ export async function convertAudioToPcma8k(
           '-i',
           inFile,
           '-af',
-          `volume=${volGain},alimiter=limit=0.95`,
+          `adelay=350:all=1,apad=pad_dur=0.8,loudnorm=I=-14:TP=-1.5:LRA=11,volume=${volGain},alimiter=limit=0.95`,
           '-ar',
           '8000',
           '-ac',
@@ -414,7 +414,7 @@ export async function playPcmaOnCamera(pcma: Buffer, cameraId?: string): Promise
           await new Promise((r) => setTimeout(r, 38));
         }
 
-        await new Promise((r) => setTimeout(r, 300));
+        await new Promise((r) => setTimeout(r, 700));
         if (!done) {
           done = true;
           sock.destroy();
