@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../l10n/app_i18n.dart';
 import '../models/hub_models.dart';
 import '../services/hub_api.dart';
 import '../theme/app_theme.dart';
@@ -7,11 +8,13 @@ import '../widgets/mjpeg_viewer.dart';
 
 class MosaicScreen extends StatefulWidget {
   final HubApi api;
+  final AppPrefs prefs;
   final void Function(String cameraId) onEnterCamera;
 
   const MosaicScreen({
     super.key,
     required this.api,
+    required this.prefs,
     required this.onEnterCamera,
   });
 
@@ -32,7 +35,7 @@ class _MosaicScreenState extends State<MosaicScreen> {
     final added = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: AppTheme.surface,
+      backgroundColor: AppTheme.cardSurface(context),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
@@ -55,14 +58,14 @@ class _MosaicScreenState extends State<MosaicScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                const Text(
-                  'Adicionar Nova Câmera',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                Text(
+                  widget.prefs.t('add_camera_title'),
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 4),
-                const Text(
-                  'Compatível com Tapo C200/C210 e qualquer câmera RTSP/ONVIF.',
-                  style: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
+                Text(
+                  widget.prefs.t('add_camera_sub'),
+                  style: TextStyle(fontSize: 12.5, color: AppTheme.mutedText(context)),
                 ),
                 const SizedBox(height: 14),
                 TextField(
@@ -192,7 +195,7 @@ class _MosaicScreenState extends State<MosaicScreen> {
                   backgroundColor: WidgetStateProperty.resolveWith((s) =>
                       s.contains(WidgetState.selected)
                           ? AppTheme.cyan.withValues(alpha: 0.22)
-                          : AppTheme.surface),
+                          : AppTheme.cardSurface(context)),
                 ),
                 segments: const [
                   ButtonSegment(value: 1, label: Text('1×1')),
@@ -204,7 +207,7 @@ class _MosaicScreenState extends State<MosaicScreen> {
               ),
               const Spacer(),
               IconButton.filledTonal(
-                tooltip: 'Monitor Geral (Tela Cheia)',
+                tooltip: widget.prefs.t('monitor_tv'),
                 onPressed: _openMonitorWallFullscreen,
                 icon: const Icon(Icons.tv_rounded, color: AppTheme.cyan),
               ),
@@ -215,7 +218,7 @@ class _MosaicScreenState extends State<MosaicScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 ),
                 icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('Câmera'),
+                label: Text(widget.prefs.t('add_camera')),
               ),
             ],
           ),
@@ -238,7 +241,10 @@ class _MosaicScreenState extends State<MosaicScreen> {
               itemCount: cameras.length + 1,
               itemBuilder: (ctx, index) {
                 if (index == cameras.length) {
-                  return _AddCameraTile(onTap: _openAddCameraDialog);
+                  return _AddCameraTile(
+                    label: widget.prefs.t('add_camera_title'),
+                    onTap: _openAddCameraDialog,
+                  );
                 }
                 final cam = cameras[index];
                 final isActive = cam.id == widget.api.activeCameraId;
@@ -414,37 +420,41 @@ class _CameraMosaicTile extends StatelessWidget {
 }
 
 class _AddCameraTile extends StatelessWidget {
+  final String label;
   final VoidCallback onTap;
 
-  const _AddCameraTile({required this.onTap});
+  const _AddCameraTile({required this.label, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
+    final isDark = AppTheme.isDark(context);
+    final accent = isDark ? AppTheme.cyan : AppTheme.lightCyan;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(20),
       child: Container(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(20),
-          color: AppTheme.surface.withValues(alpha: 0.6),
+          color: AppTheme.cardSurface(context).withValues(alpha: 0.8),
           border: Border.all(
-            color: AppTheme.cyan.withValues(alpha: 0.35),
+            color: accent.withValues(alpha: 0.35),
             width: 1.5,
           ),
         ),
-        child: const Column(
+        child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.add_circle_outline_rounded, size: 34, color: AppTheme.cyan),
-            SizedBox(height: 8),
+            Icon(Icons.add_circle_outline_rounded, size: 34, color: accent),
+            const SizedBox(height: 8),
             Text(
-              'Adicionar Câmera',
-              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: AppTheme.cyan),
+              label,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: accent),
             ),
-            SizedBox(height: 2),
+            const SizedBox(height: 2),
             Text(
               'Tapo / ONVIF / RTSP',
-              style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+              style: TextStyle(fontSize: 11, color: AppTheme.mutedText(context)),
             ),
           ],
         ),

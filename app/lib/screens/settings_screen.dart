@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../l10n/app_i18n.dart';
 import '../services/hub_api.dart';
 import '../theme/app_theme.dart';
 
 class SettingsScreen extends StatefulWidget {
   final HubApi api;
+  final AppPrefs prefs;
 
-  const SettingsScreen({super.key, required this.api});
+  const SettingsScreen({super.key, required this.api, required this.prefs});
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -179,35 +181,122 @@ class _SettingsScreenState extends State<SettingsScreen> {
       s.whatsappDefaultNumber.isNotEmpty || s.emailDefaultTo.isNotEmpty,
     ].where((b) => b).length;
 
+    final t = widget.prefs.t;
+    final isDark = AppTheme.isDark(context);
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
       children: [
+        // Appearance & Language Selector Card
+        Card(
+          margin: const EdgeInsets.only(bottom: 14),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.palette_rounded, color: isDark ? AppTheme.cyan : AppTheme.lightCyan),
+                    const SizedBox(width: 8),
+                    Text(
+                      t('settings_appearance'),
+                      style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  t('settings_lang'),
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.mutedText(context)),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('🇧🇷 Português'),
+                      selected: widget.prefs.lang == 'pt',
+                      onSelected: (_) => widget.prefs.setLang('pt'),
+                    ),
+                    ChoiceChip(
+                      label: const Text('🇺🇸 English'),
+                      selected: widget.prefs.lang == 'en',
+                      onSelected: (_) => widget.prefs.setLang('en'),
+                    ),
+                    ChoiceChip(
+                      label: const Text('🇪🇸 Español'),
+                      selected: widget.prefs.lang == 'es',
+                      onSelected: (_) => widget.prefs.setLang('es'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  t('settings_theme'),
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.mutedText(context)),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: Text(t('theme_dark')),
+                      selected: widget.prefs.themeMode == ThemeMode.dark,
+                      onSelected: (_) => widget.prefs.setThemeMode(ThemeMode.dark),
+                    ),
+                    ChoiceChip(
+                      label: Text(t('theme_light')),
+                      selected: widget.prefs.themeMode == ThemeMode.light,
+                      onSelected: (_) => widget.prefs.setThemeMode(ThemeMode.light),
+                    ),
+                    ChoiceChip(
+                      label: Text(t('theme_auto')),
+                      selected: widget.prefs.themeMode == ThemeMode.system,
+                      onSelected: (_) => widget.prefs.setThemeMode(ThemeMode.system),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+
         // Guided Setup Progress Header
         Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(24),
-            gradient: const LinearGradient(
-              colors: [Color(0xFF102A43), Color(0xFF1E1B4B)],
+            gradient: LinearGradient(
+              colors: isDark
+                  ? const [Color(0xFF102A43), Color(0xFF1E1B4B)]
+                  : const [Color(0xFFE0F2FE), Color(0xFFEDE9FE)],
             ),
-            border: Border.all(color: AppTheme.cyan.withValues(alpha: 0.35)),
+            border: Border.all(
+              color: (isDark ? AppTheme.cyan : AppTheme.lightCyan).withValues(alpha: 0.35),
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  const Icon(Icons.rocket_launch_rounded, color: AppTheme.cyan),
+                  Icon(Icons.rocket_launch_rounded, color: isDark ? AppTheme.cyan : AppTheme.lightCyan),
                   const SizedBox(width: 10),
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Guia de Configuração',
-                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                      t('settings_guide_title'),
+                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
                     ),
                   ),
                   Text(
                     '$stepsDone / 5',
-                    style: const TextStyle(color: AppTheme.cyan, fontWeight: FontWeight.w800),
+                    style: TextStyle(
+                      color: isDark ? AppTheme.cyan : AppTheme.lightCyan,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 ],
               ),
@@ -217,14 +306,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: LinearProgressIndicator(
                   value: stepsDone / 5,
                   minHeight: 8,
-                  backgroundColor: Colors.white12,
-                  color: AppTheme.cyan,
+                  backgroundColor: isDark ? Colors.white12 : Colors.black12,
+                  color: isDark ? AppTheme.cyan : AppTheme.lightCyan,
                 ),
               ),
               const SizedBox(height: 10),
-              const Text(
-                'Siga os 5 cartões abaixo para deixar sua central Tapo C200 100% pronta no iPhone, Android e GitHub Pages.',
-                style: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
+              Text(
+                t('settings_guide_sub'),
+                style: TextStyle(fontSize: 12.5, color: AppTheme.mutedText(context)),
               ),
             ],
           ),
@@ -235,8 +324,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         // STEP 1: Hub Local & GitHub Pages
         _GuidedCard(
           stepNumber: 1,
-          title: 'Conectar ao Hub Local',
-          subtitle: 'O Hub roda no seu Mac e faz a ponte segura entre a câmera C200 e seus aparelhos.',
+          title: t('settings_step1'),
+          subtitle: 'URL local / Cloudflare Tunnel HTTPS',
+          doneLabel: t('settings_configured'),
           done: online,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -286,7 +376,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     child: FilledButton.icon(
                       onPressed: _saving ? null : _connectHub,
                       icon: const Icon(Icons.link_rounded),
-                      label: const Text('Conectar / Salvar'),
+                      label: Text(t('settings_connect')),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -296,7 +386,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
                     ),
-                    child: Text(widget.api.forceDemo ? 'Sair Demo' : 'Modo Demo'),
+                    child: Text(widget.api.forceDemo ? t('settings_exit_demo') : t('settings_demo_mode')),
                   ),
                 ],
               ),
@@ -314,8 +404,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         // STEP 2: Camera Tapo C200
         _GuidedCard(
           stepNumber: 2,
-          title: 'Câmera Tapo C200',
-          subtitle: 'Credenciais carregadas automaticamente do arquivo c200.key no Hub.',
+          title: t('settings_step2'),
+          subtitle: 'RTSP, ONVIF PTZ & Speaker (c200.key)',
+          doneLabel: t('settings_configured'),
           done: s.hasCameraCreds,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -377,8 +468,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         // STEP 3: Storage & Cloud / Network Folder
         _GuidedCard(
           stepNumber: 3,
-          title: 'Armazenamento (Local, Drive, Rede)',
-          subtitle: 'Escolha onde salvar vídeos e fotos: Mac, Google Drive, OneDrive ou pasta de rede.',
+          title: t('settings_step3'),
+          subtitle: 'Local, Google Drive, OneDrive, SMB / Volumes',
+          doneLabel: t('settings_configured'),
           done: false,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -562,10 +654,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         // STEP 4: AI Gemini
         _GuidedCard(
           stepNumber: 4,
-          title: 'Resumo de Vídeo com IA (Gemini)',
-          subtitle: s.hasGeminiKey
-              ? 'Chave Gemini configurada! Os resumos já analisam os frames reais.'
-              : 'Crie uma chave gratuita no Google AI Studio para ativar resumos reais.',
+          title: t('settings_step4'),
+          subtitle: 'Gemini API Key (Google AI Studio)',
+          doneLabel: t('settings_configured'),
           done: s.hasGeminiKey,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -595,8 +686,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         // STEP 5: WhatsApp & Email
         _GuidedCard(
           stepNumber: 5,
-          title: 'WhatsApp & E-mail',
-          subtitle: 'Configure destinos padrão para enviar alertas e instantâneos com 1 toque.',
+          title: t('settings_step5'),
+          subtitle: 'WhatsApp & Email / SMTP',
+          doneLabel: t('settings_configured'),
           done: s.whatsappDefaultNumber.isNotEmpty || s.emailDefaultTo.isNotEmpty,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -661,7 +753,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         FilledButton.icon(
           onPressed: _saving ? null : _saveHubSettings,
           icon: const Icon(Icons.save_rounded),
-          label: const Text('Salvar Todas as Configurações no Hub'),
+          label: Text(t('settings_save_all')),
         ),
       ],
     );
@@ -672,6 +764,7 @@ class _GuidedCard extends StatelessWidget {
   final int stepNumber;
   final String title;
   final String subtitle;
+  final String doneLabel;
   final bool done;
   final Widget child;
 
@@ -679,12 +772,14 @@ class _GuidedCard extends StatelessWidget {
     required this.stepNumber,
     required this.title,
     required this.subtitle,
+    required this.doneLabel,
     required this.done,
     required this.child,
   });
 
   @override
   Widget build(BuildContext context) {
+    final isDark = AppTheme.isDark(context);
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       clipBehavior: Clip.antiAlias,
@@ -696,24 +791,26 @@ class _GuidedCard extends StatelessWidget {
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           leading: CircleAvatar(
             radius: 15,
-            backgroundColor: done ? AppTheme.mint : AppTheme.surfaceHigh,
+            backgroundColor: done ? AppTheme.mint : AppTheme.highSurface(context),
             child: done
               ? const Icon(Icons.check_rounded, size: 17, color: Colors.black)
               : Text(
                   '$stepNumber',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w800,
-                    color: AppTheme.cyan,
+                    color: isDark ? AppTheme.cyan : AppTheme.lightCyan,
                   ),
                 ),
           ),
           title: Text(title, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
           subtitle: Text(
-            done ? 'Configurado • Toque para editar' : subtitle,
+            done ? doneLabel : subtitle,
             style: TextStyle(
               fontSize: 12,
-              color: done ? AppTheme.mint : AppTheme.textMuted,
+              color: done
+                  ? (isDark ? AppTheme.mint : const Color(0xFF047857))
+                  : AppTheme.mutedText(context),
             ),
           ),
           children: [

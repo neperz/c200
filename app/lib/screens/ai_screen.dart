@@ -1,14 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import '../l10n/app_i18n.dart';
 import '../models/hub_models.dart';
 import '../services/hub_api.dart';
 import '../theme/app_theme.dart';
 
 class AiScreen extends StatefulWidget {
   final HubApi api;
+  final AppPrefs prefs;
   final VoidCallback onOpenSettings;
 
-  const AiScreen({super.key, required this.api, required this.onOpenSettings});
+  const AiScreen({
+    super.key,
+    required this.api,
+    required this.prefs,
+    required this.onOpenSettings,
+  });
 
   @override
   State<AiScreen> createState() => _AiScreenState();
@@ -70,6 +77,8 @@ class _AiScreenState extends State<AiScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final t = widget.prefs.t;
+    final isDark = AppTheme.isDark(context);
     final summarized = widget.api.timeline.where((e) => e.aiSummary != null).toList();
     final isGemini = widget.api.status.aiProvider == 'gemini';
 
@@ -81,10 +90,12 @@ class _AiScreenState extends State<AiScreen> {
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(24),
-            gradient: const LinearGradient(
+            gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [Color(0xFF1F1B4D), Color(0xFF0E2944)],
+              colors: isDark
+                  ? const [Color(0xFF1F1B4D), Color(0xFF0E2944)]
+                  : const [Color(0xFFEDE9FE), Color(0xFFE0F2FE)],
             ),
             border: Border.all(color: AppTheme.violet.withValues(alpha: 0.4)),
           ),
@@ -106,9 +117,9 @@ class _AiScreenState extends State<AiScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Assistente de Vídeo IA',
-                          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                        Text(
+                          t('ai_assistant_title'),
+                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
                         ),
                         Text(
                           isGemini
@@ -126,12 +137,17 @@ class _AiScreenState extends State<AiScreen> {
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
-                children: _quickPrompts
+                children: [
+                  (t('ai_q1'), _quickPrompts[0].$2),
+                  (t('ai_q2'), _quickPrompts[1].$2),
+                  (t('ai_q3'), _quickPrompts[2].$2),
+                  (t('ai_q4'), _quickPrompts[3].$2),
+                ]
                     .map(
                       (q) => ActionChip(
                         label: Text(q.$1, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                        backgroundColor: Colors.white.withValues(alpha: 0.08),
-                        side: BorderSide(color: AppTheme.cyan.withValues(alpha: 0.3)),
+                        backgroundColor: AppTheme.cardSurface(context).withValues(alpha: 0.7),
+                        side: BorderSide(color: AppTheme.cyan.withValues(alpha: 0.35)),
                         onPressed: _running ? null : () => _summarize(liveNow: true, customPrompt: q.$2),
                       ),
                     )
@@ -140,9 +156,9 @@ class _AiScreenState extends State<AiScreen> {
               const SizedBox(height: 12),
               TextField(
                 controller: _promptCtrl,
-                decoration: const InputDecoration(
-                  hintText: 'Ou pergunte algo específico...',
-                  prefixIcon: Icon(Icons.psychology_alt_rounded, color: AppTheme.cyan),
+                decoration: InputDecoration(
+                  hintText: t('ai_prompt_hint'),
+                  prefixIcon: const Icon(Icons.psychology_alt_rounded, color: AppTheme.cyan),
                 ),
               ),
               const SizedBox(height: 12),
@@ -162,7 +178,7 @@ class _AiScreenState extends State<AiScreen> {
                               child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
                             )
                           : const Icon(Icons.camera_enhance_rounded),
-                      label: const Text('Ver Agora'),
+                      label: Text(t('ai_see_now')),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -174,7 +190,7 @@ class _AiScreenState extends State<AiScreen> {
                         foregroundColor: Colors.white,
                       ),
                       icon: const Icon(Icons.movie_filter_rounded),
-                      label: const Text('Último Vídeo'),
+                      label: Text(t('ai_last_video')),
                     ),
                   ),
                 ],
@@ -203,22 +219,22 @@ class _AiScreenState extends State<AiScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Row(
+                Row(
                   children: [
-                    Icon(Icons.phone_iphone_rounded, color: AppTheme.mint, size: 20),
-                    SizedBox(width: 8),
+                    const Icon(Icons.phone_iphone_rounded, color: AppTheme.mint, size: 20),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Usar app de IA do seu celular (sem chave!)',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                        t('ai_phone_title'),
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 6),
-                const Text(
-                  'Envia a foto da câmera + o pedido pronto para o Gemini, ChatGPT, Claude ou qualquer app de IA já instalado.',
-                  style: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
+                Text(
+                  t('ai_phone_sub'),
+                  style: TextStyle(fontSize: 12.5, color: AppTheme.mutedText(context)),
                 ),
                 const SizedBox(height: 12),
                 SizedBox(
@@ -242,7 +258,7 @@ class _AiScreenState extends State<AiScreen> {
                       foregroundColor: const Color(0xFF04101B),
                     ),
                     icon: const Icon(Icons.ios_share_rounded),
-                    label: const Text('Enviar Foto para Gemini / ChatGPT / Claude'),
+                    label: Text(t('ai_phone_btn')),
                   ),
                 ),
                 const SizedBox(height: 10),

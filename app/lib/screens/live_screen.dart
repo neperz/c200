@@ -5,18 +5,21 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:share_plus/share_plus.dart';
+import '../l10n/app_i18n.dart';
 import '../services/hub_api.dart';
 import '../theme/app_theme.dart';
 import '../widgets/mjpeg_viewer.dart';
 
 class LiveScreen extends StatefulWidget {
   final HubApi api;
+  final AppPrefs prefs;
   final VoidCallback onOpenSettings;
   final VoidCallback onOpenAi;
 
   const LiveScreen({
     super.key,
     required this.api,
+    required this.prefs,
     required this.onOpenSettings,
     required this.onOpenAi,
   });
@@ -470,6 +473,7 @@ class _LiveScreenState extends State<LiveScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final t = widget.prefs.t;
     final status = widget.api.status;
     final isDemo = widget.api.isDemoMode;
     final usedMb = (status.totalBytes / (1024 * 1024)).toStringAsFixed(0);
@@ -524,15 +528,15 @@ class _LiveScreenState extends State<LiveScreen> {
                 children: [
                   const Icon(Icons.auto_awesome_rounded, color: AppTheme.amber, size: 20),
                   const SizedBox(width: 10),
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Modo Demo. Conecte ao Wi-Fi de casa ou configure o Hub em Ajustes.',
-                      style: TextStyle(fontSize: 12.5),
+                      t('demo_banner'),
+                      style: const TextStyle(fontSize: 12.5),
                     ),
                   ),
                   TextButton(
                     onPressed: widget.onOpenSettings,
-                    child: const Text('Ajustes', style: TextStyle(color: AppTheme.amber)),
+                    child: Text(t('tab_settings'), style: const TextStyle(color: AppTheme.amber)),
                   ),
                 ],
               ),
@@ -573,7 +577,7 @@ class _LiveScreenState extends State<LiveScreen> {
                           _HudPill(
                             color: isDemo ? AppTheme.violet : AppTheme.coral,
                             icon: Icons.fiber_manual_record_rounded,
-                            label: isDemo ? 'DEMO' : 'AO VIVO',
+                            label: isDemo ? t('demo_badge') : t('live_badge'),
                           ),
                           const SizedBox(width: 6),
                           if (status.recording)
@@ -605,14 +609,14 @@ class _LiveScreenState extends State<LiveScreen> {
                               color: Colors.black54,
                               borderRadius: BorderRadius.circular(10),
                             ),
-                            child: const Row(
+                            child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(Icons.swipe_rounded, size: 13, color: Colors.white70),
-                                SizedBox(width: 5),
+                                const Icon(Icons.swipe_rounded, size: 13, color: Colors.white70),
+                                const SizedBox(width: 5),
                                 Text(
-                                  'Deslize para girar',
-                                  style: TextStyle(fontSize: 11, color: Colors.white70),
+                                  t('swipe_hint'),
+                                  style: const TextStyle(fontSize: 11, color: Colors.white70),
                                 ),
                               ],
                             ),
@@ -647,7 +651,7 @@ class _LiveScreenState extends State<LiveScreen> {
               Expanded(
                 child: _DockButton(
                   icon: Icons.camera_alt_rounded,
-                  label: 'Foto',
+                  label: t('btn_photo'),
                   color: AppTheme.cyan,
                   filled: true,
                   busy: _busySnapshot,
@@ -658,7 +662,7 @@ class _LiveScreenState extends State<LiveScreen> {
               Expanded(
                 child: _DockButton(
                   icon: Icons.auto_awesome_rounded,
-                  label: 'Resumir',
+                  label: t('btn_summarize'),
                   color: AppTheme.violet,
                   busy: _busyAiNow,
                   onTap: _summarizeLiveNow,
@@ -668,7 +672,7 @@ class _LiveScreenState extends State<LiveScreen> {
               Expanded(
                 child: _DockButton(
                   icon: status.recording ? Icons.stop_circle_rounded : Icons.fiber_manual_record_rounded,
-                  label: status.recording ? 'Gravando' : 'Gravar',
+                  label: status.recording ? t('btn_recording') : t('btn_record'),
                   color: AppTheme.coral,
                   active: status.recording,
                   onTap: () => widget.api.toggleRecording(!status.recording),
@@ -678,7 +682,7 @@ class _LiveScreenState extends State<LiveScreen> {
               Expanded(
                 child: _DockButton(
                   icon: Icons.send_rounded,
-                  label: 'Enviar',
+                  label: t('btn_send'),
                   color: AppTheme.mint,
                   onTap: () => _openQuickShareSheet(),
                 ),
@@ -703,15 +707,15 @@ class _LiveScreenState extends State<LiveScreen> {
                         size: 20,
                       ),
                       const SizedBox(width: 8),
-                      const Text(
-                        'Falar com a Câmera',
-                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                      Text(
+                        t('talk_title'),
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                       ),
                       const Spacer(),
                       TextButton.icon(
                         onPressed: _sendingVoice ? null : _openCustomTtsDialog,
                         icon: const Icon(Icons.keyboard_voice_rounded, size: 16),
-                        label: const Text('Digitar fala'),
+                        label: Text(t('talk_type')),
                       ),
                     ],
                   ),
@@ -749,16 +753,18 @@ class _LiveScreenState extends State<LiveScreen> {
                               color: _isRecordingVoice ? AppTheme.coral : AppTheme.cyan,
                             ),
                           const SizedBox(width: 10),
-                          Text(
-                            _sendingVoice
-                                ? 'Enviando áudio para a câmera...'
-                                : _isRecordingVoice
-                                    ? 'Gravando... Solte para falar na câmera!'
-                                    : 'Segure aqui para falar no alto-falante',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 13.5,
-                              color: _isRecordingVoice ? AppTheme.coral : AppTheme.textPrimary,
+                          Flexible(
+                            child: Text(
+                              _sendingVoice
+                                  ? t('talk_sending')
+                                  : _isRecordingVoice
+                                      ? t('talk_recording')
+                                      : t('talk_hold'),
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13.5,
+                                color: _isRecordingVoice ? AppTheme.coral : AppTheme.primaryText(context),
+                              ),
                             ),
                           ),
                         ],
@@ -770,16 +776,12 @@ class _LiveScreenState extends State<LiveScreen> {
                     spacing: 6,
                     runSpacing: 6,
                     children: [
-                      for (final phrase in const [
-                        'Olá! Já estou indo.',
-                        'Pode deixar na porta, obrigado!',
-                        'Ei, sai daí!',
-                      ])
+                      for (final phrase in [t('talk_p1'), t('talk_p2'), t('talk_p3')])
                         ActionChip(
                           avatar: const Icon(Icons.volume_up_rounded, size: 15, color: AppTheme.mint),
                           label: Text(phrase, style: const TextStyle(fontSize: 11.5)),
-                          backgroundColor: AppTheme.surfaceHigh,
-                          side: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+                          backgroundColor: AppTheme.highSurface(context),
+                          side: BorderSide(color: AppTheme.borderSubtle(context)),
                           onPressed: _sendingVoice ? null : () => _speakTts(phrase),
                         ),
                     ],
@@ -802,15 +804,15 @@ class _LiveScreenState extends State<LiveScreen> {
                     children: [
                       const Icon(Icons.control_camera_rounded, color: AppTheme.cyan, size: 20),
                       const SizedBox(width: 8),
-                      const Text(
-                        'Mover Câmera',
-                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
+                      Text(
+                        t('ptz_title'),
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
                       ),
                       const Spacer(),
                       TextButton.icon(
                         onPressed: _home,
                         icon: const Icon(Icons.home_rounded, size: 17),
-                        label: const Text('Centro'),
+                        label: Text(t('ptz_center')),
                       ),
                     ],
                   ),
@@ -1119,12 +1121,12 @@ class _DockButton extends StatelessWidget {
         ? color
         : active
             ? color.withValues(alpha: 0.22)
-            : AppTheme.surface;
+            : AppTheme.cardSurface(context);
     final fg = filled
         ? const Color(0xFF04101B)
         : active
             ? color
-            : AppTheme.textPrimary;
+            : AppTheme.primaryText(context);
 
     return Material(
       color: bg,
@@ -1216,14 +1218,14 @@ class _PtzHoldBtn extends StatelessWidget {
       onLongPressStart: (_) => onHoldStart(),
       onLongPressEnd: (_) => onHoldEnd(),
       child: Material(
-        color: AppTheme.surface,
+        color: AppTheme.cardSurface(context),
         shape: const CircleBorder(),
         child: InkWell(
           onTap: onTap,
           customBorder: const CircleBorder(),
           child: Padding(
             padding: const EdgeInsets.all(11),
-            child: Icon(icon, size: 32, color: AppTheme.textPrimary),
+            child: Icon(icon, size: 32, color: AppTheme.primaryText(context)),
           ),
         ),
       ),

@@ -1,0 +1,333 @@
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class AppPrefs extends ChangeNotifier {
+  static const _langKey = 'c200_lang';
+  static const _themeKey = 'c200_theme';
+
+  String _lang = 'pt'; // pt | en | es
+  ThemeMode _themeMode = ThemeMode.dark;
+
+  String get lang => _lang;
+  ThemeMode get themeMode => _themeMode;
+  String get intlLocale => switch (_lang) {
+        'en' => 'en_US',
+        'es' => 'es_ES',
+        _ => 'pt_BR',
+      };
+
+  Future<void> init() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedLang = prefs.getString(_langKey);
+    if (savedLang == 'pt' || savedLang == 'en' || savedLang == 'es') {
+      _lang = savedLang!;
+    } else {
+      final sys = WidgetsBinding.instance.platformDispatcher.locale.languageCode;
+      if (sys == 'en' || sys == 'es' || sys == 'pt') {
+        _lang = sys;
+      }
+    }
+    final savedTheme = prefs.getString(_themeKey);
+    _themeMode = switch (savedTheme) {
+      'light' => ThemeMode.light,
+      'system' => ThemeMode.system,
+      _ => ThemeMode.dark,
+    };
+    notifyListeners();
+  }
+
+  Future<void> setLang(String code) async {
+    if (code != 'pt' && code != 'en' && code != 'es') return;
+    _lang = code;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_langKey, code);
+    notifyListeners();
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    _themeMode = mode;
+    final prefs = await SharedPreferences.getInstance();
+    final val = switch (mode) {
+      ThemeMode.light => 'light',
+      ThemeMode.system => 'system',
+      ThemeMode.dark => 'dark',
+    };
+    await prefs.setString(_themeKey, val);
+    notifyListeners();
+  }
+
+  Future<void> toggleThemeQuick(Brightness currentBrightness) async {
+    await setThemeMode(
+      currentBrightness == Brightness.dark ? ThemeMode.light : ThemeMode.dark,
+    );
+  }
+
+  String t(String key) {
+    final map = _dict[_lang] ?? _dict['pt']!;
+    return map[key] ?? _dict['pt']![key] ?? key;
+  }
+
+  static const Map<String, Map<String, String>> _dict = {
+    'pt': {
+      'tab_mosaic': 'Mosaico',
+      'tab_live': 'Ao Vivo',
+      'tab_timeline': 'Timeline',
+      'tab_ai': 'IA',
+      'tab_settings': 'Ajustes',
+      'title_mosaic': 'Mosaico',
+      'title_timeline': 'Linha do Tempo',
+      'title_ai': 'Resumo IA',
+      'title_settings': 'Configurações',
+      'status_connected': 'Conectada',
+      'status_demo': 'Modo Demo',
+      'live_badge': 'AO VIVO',
+      'demo_badge': 'DEMO',
+      'swipe_hint': 'Deslize para girar',
+      'btn_photo': 'Foto',
+      'btn_summarize': 'Resumir',
+      'btn_recording': 'Gravando',
+      'btn_record': 'Gravar',
+      'btn_send': 'Enviar',
+      'talk_title': 'Falar com a Câmera',
+      'talk_type': 'Digitar fala',
+      'talk_hold': 'Segure aqui para falar no alto-falante',
+      'talk_recording': 'Gravando... Solte para falar na câmera!',
+      'talk_sending': 'Enviando áudio para a câmera...',
+      'talk_p1': 'Olá! Já estou indo.',
+      'talk_p2': 'Pode deixar na porta, obrigado!',
+      'talk_p3': 'Ei, sai daí!',
+      'ptz_title': 'Mover Câmera',
+      'ptz_center': 'Centro',
+      'ptz_presets': 'Posições rápidas',
+      'ptz_save_current': 'Salvar atual',
+      'storage_space': 'Espaço',
+      'ai_card_title': 'Resumo IA',
+      'ai_tap_view': 'Toque para ver resumos',
+      'add_camera': 'Câmera',
+      'add_camera_title': 'Adicionar Nova Câmera',
+      'add_camera_sub': 'Compatível com Tapo C200/C210 e qualquer câmera RTSP/ONVIF.',
+      'monitor_tv': 'Monitor Geral (Tela Cheia)',
+      'filter_all': 'Tudo',
+      'filter_videos': '🎬 Vídeos',
+      'filter_photos': '📸 Fotos',
+      'filter_ai': '✨ Com IA',
+      'select_all': 'Todos',
+      'deselect_all': 'Desmarcar',
+      'selected_suffix': 'selecionados',
+      'selected_one': 'selecionado',
+      'delete': 'Excluir',
+      'cancel': 'Cancelar',
+      'save': 'Salvar',
+      'today': 'Hoje',
+      'yesterday': 'Ontem',
+      'ai_assistant_title': 'Assistente de Vídeo IA',
+      'ai_prompt_hint': 'Ou pergunte algo específico...',
+      'ai_see_now': 'Ver Agora',
+      'ai_last_video': 'Último Vídeo',
+      'ai_phone_title': 'Usar app de IA do seu celular (sem chave!)',
+      'ai_phone_sub': 'Envia a foto da câmera + o pedido pronto para o Gemini, ChatGPT, Claude ou qualquer app de IA instalado.',
+      'ai_phone_btn': 'Enviar Foto para Gemini / ChatGPT / Claude',
+      'ai_history': 'Histórico de Resumos',
+      'ai_q1': '👀 O que está acontecendo?',
+      'ai_q2': '🚪 Alguém chegou?',
+      'ai_q3': '🐾 Como está o pet?',
+      'ai_q4': '📦 Chegou entrega?',
+      'settings_appearance': 'Aparência & Idioma',
+      'settings_theme': 'Tema',
+      'theme_dark': '🌙 Escuro',
+      'theme_light': '☀️ Claro',
+      'theme_auto': '📱 Auto',
+      'settings_lang': 'Idioma',
+      'settings_guide_title': 'Guia de Configuração',
+      'settings_guide_sub': 'Siga os 5 passos abaixo para configurar sua central no iPhone, Android e Web.',
+      'settings_step1': 'Conectar ao Hub Local',
+      'settings_step2': 'Câmera Tapo C200',
+      'settings_step3': 'Armazenamento (Local, Drive, Rede)',
+      'settings_step4': 'Resumo de Vídeo com IA (Gemini)',
+      'settings_step5': 'WhatsApp & E-mail',
+      'settings_save_all': 'Salvar Todas as Configurações no Hub',
+      'settings_connect': 'Conectar / Salvar',
+      'settings_demo_mode': 'Modo Demo',
+      'settings_exit_demo': 'Sair Demo',
+      'settings_configured': 'Configurado • Toque para editar',
+      'demo_banner': 'Modo Demo. Conecte ao Wi-Fi de casa ou configure o Hub em Ajustes.',
+      'more_apps': 'Mais apps',
+      'share_photo_now': 'Enviar foto agora',
+      'email': 'E-mail',
+    },
+    'en': {
+      'tab_mosaic': 'Mosaic',
+      'tab_live': 'Live',
+      'tab_timeline': 'Timeline',
+      'tab_ai': 'AI',
+      'tab_settings': 'Settings',
+      'title_mosaic': 'Mosaic',
+      'title_timeline': 'Timeline',
+      'title_ai': 'AI Summary',
+      'title_settings': 'Settings',
+      'status_connected': 'Connected',
+      'status_demo': 'Demo Mode',
+      'live_badge': 'LIVE',
+      'demo_badge': 'DEMO',
+      'swipe_hint': 'Swipe to pan/tilt',
+      'btn_photo': 'Snapshot',
+      'btn_summarize': 'Summarize',
+      'btn_recording': 'Recording',
+      'btn_record': 'Record',
+      'btn_send': 'Share',
+      'talk_title': 'Talk to Camera',
+      'talk_type': 'Type speech',
+      'talk_hold': 'Hold here to talk through speaker',
+      'talk_recording': 'Recording... Release to speak!',
+      'talk_sending': 'Sending audio to camera...',
+      'talk_p1': 'Hi! I am on my way.',
+      'talk_p2': 'Please leave it at the door, thanks!',
+      'talk_p3': 'Hey, get off there!',
+      'ptz_title': 'Move Camera',
+      'ptz_center': 'Home',
+      'ptz_presets': 'Quick Presets',
+      'ptz_save_current': 'Save current',
+      'storage_space': 'Storage',
+      'ai_card_title': 'AI Summary',
+      'ai_tap_view': 'Tap to view summaries',
+      'add_camera': 'Camera',
+      'add_camera_title': 'Add New Camera',
+      'add_camera_sub': 'Compatible with Tapo C200/C210 and any RTSP/ONVIF camera.',
+      'monitor_tv': 'Monitor Wall (Fullscreen)',
+      'filter_all': 'All',
+      'filter_videos': '🎬 Videos',
+      'filter_photos': '📸 Photos',
+      'filter_ai': '✨ With AI',
+      'select_all': 'All',
+      'deselect_all': 'Clear',
+      'selected_suffix': 'selected',
+      'selected_one': 'selected',
+      'delete': 'Delete',
+      'cancel': 'Cancel',
+      'save': 'Save',
+      'today': 'Today',
+      'yesterday': 'Yesterday',
+      'ai_assistant_title': 'AI Video Assistant',
+      'ai_prompt_hint': 'Or ask something specific...',
+      'ai_see_now': 'Analyze Now',
+      'ai_last_video': 'Last Video',
+      'ai_phone_title': 'Use your phone AI app (no API key!)',
+      'ai_phone_sub': 'Sends the camera photo + ready prompt to Gemini, ChatGPT, Claude or any AI app installed.',
+      'ai_phone_btn': 'Send Photo to Gemini / ChatGPT / Claude',
+      'ai_history': 'Summary History',
+      'ai_q1': '👀 What is happening?',
+      'ai_q2': '🚪 Did anyone arrive?',
+      'ai_q3': '🐾 How is the pet?',
+      'ai_q4': '📦 Any delivery?',
+      'settings_appearance': 'Appearance & Language',
+      'settings_theme': 'Theme',
+      'theme_dark': '🌙 Dark',
+      'theme_light': '☀️ Light',
+      'theme_auto': '📱 Auto',
+      'settings_lang': 'Language',
+      'settings_guide_title': 'Setup Guide',
+      'settings_guide_sub': 'Follow the 5 steps below to configure your hub on iPhone, Android, and Web.',
+      'settings_step1': 'Connect to Local Hub',
+      'settings_step2': 'Tapo C200 Camera',
+      'settings_step3': 'Storage (Local, Drive, Network)',
+      'settings_step4': 'AI Video Summary (Gemini)',
+      'settings_step5': 'WhatsApp & Email',
+      'settings_save_all': 'Save All Settings to Hub',
+      'settings_connect': 'Connect / Save',
+      'settings_demo_mode': 'Demo Mode',
+      'settings_exit_demo': 'Exit Demo',
+      'settings_configured': 'Configured • Tap to edit',
+      'demo_banner': 'Demo Mode. Connect to home Wi-Fi or configure Hub in Settings.',
+      'more_apps': 'More apps',
+      'share_photo_now': 'Share snapshot now',
+      'email': 'Email',
+    },
+    'es': {
+      'tab_mosaic': 'Mosaico',
+      'tab_live': 'En Vivo',
+      'tab_timeline': 'Cronología',
+      'tab_ai': 'IA',
+      'tab_settings': 'Ajustes',
+      'title_mosaic': 'Mosaico',
+      'title_timeline': 'Línea de Tiempo',
+      'title_ai': 'Resumen IA',
+      'title_settings': 'Configuración',
+      'status_connected': 'Conectada',
+      'status_demo': 'Modo Demo',
+      'live_badge': 'EN VIVO',
+      'demo_badge': 'DEMO',
+      'swipe_hint': 'Desliza para girar',
+      'btn_photo': 'Foto',
+      'btn_summarize': 'Resumir',
+      'btn_recording': 'Grabando',
+      'btn_record': 'Grabar',
+      'btn_send': 'Enviar',
+      'talk_title': 'Hablar con la Cámara',
+      'talk_type': 'Escribir voz',
+      'talk_hold': 'Mantén pulsado para hablar por el altavoz',
+      'talk_recording': 'Grabando... ¡Suelta para hablar!',
+      'talk_sending': 'Enviando audio a la cámara...',
+      'talk_p1': '¡Hola! Ya voy para allá.',
+      'talk_p2': 'Déjalo en la puerta, ¡gracias!',
+      'talk_p3': '¡Ey, baja de ahí!',
+      'ptz_title': 'Mover Cámara',
+      'ptz_center': 'Centro',
+      'ptz_presets': 'Posiciones rápidas',
+      'ptz_save_current': 'Guardar actual',
+      'storage_space': 'Espacio',
+      'ai_card_title': 'Resumen IA',
+      'ai_tap_view': 'Toca para ver resúmenes',
+      'add_camera': 'Cámara',
+      'add_camera_title': 'Agregar Nueva Cámara',
+      'add_camera_sub': 'Compatible con Tapo C200/C210 y cualquier cámara RTSP/ONVIF.',
+      'monitor_tv': 'Monitor General (Pantalla Completa)',
+      'filter_all': 'Todo',
+      'filter_videos': '🎬 Videos',
+      'filter_photos': '📸 Fotos',
+      'filter_ai': '✨ Con IA',
+      'select_all': 'Todos',
+      'deselect_all': 'Quitar',
+      'selected_suffix': 'seleccionados',
+      'selected_one': 'seleccionado',
+      'delete': 'Eliminar',
+      'cancel': 'Cancelar',
+      'save': 'Guardar',
+      'today': 'Hoy',
+      'yesterday': 'Ayer',
+      'ai_assistant_title': 'Asistente de Video IA',
+      'ai_prompt_hint': 'O pregunta algo específico...',
+      'ai_see_now': 'Ver Ahora',
+      'ai_last_video': 'Último Video',
+      'ai_phone_title': 'Usar app de IA del móvil (¡sin clave!)',
+      'ai_phone_sub': 'Envía la foto de la cámara + el prompt listo a Gemini, ChatGPT, Claude o cualquier app de IA.',
+      'ai_phone_btn': 'Enviar Foto a Gemini / ChatGPT / Claude',
+      'ai_history': 'Historial de Resúmenes',
+      'ai_q1': '👀 ¿Qué está pasando?',
+      'ai_q2': '🚪 ¿Llegó alguien?',
+      'ai_q3': '🐾 ¿Cómo está la mascota?',
+      'ai_q4': '📦 ¿Llegó algún paquete?',
+      'settings_appearance': 'Apariencia e Idioma',
+      'settings_theme': 'Tema',
+      'theme_dark': '🌙 Oscuro',
+      'theme_light': '☀️ Claro',
+      'theme_auto': '📱 Auto',
+      'settings_lang': 'Idioma',
+      'settings_guide_title': 'Guía de Configuración',
+      'settings_guide_sub': 'Sigue los 5 pasos para configurar tu central en iPhone, Android y Web.',
+      'settings_step1': 'Conectar al Hub Local',
+      'settings_step2': 'Cámara Tapo C200',
+      'settings_step3': 'Almacenamiento (Local, Drive, Red)',
+      'settings_step4': 'Resumen con IA (Gemini)',
+      'settings_step5': 'WhatsApp y Correo',
+      'settings_save_all': 'Guardar Toda la Configuración',
+      'settings_connect': 'Conectar / Guardar',
+      'settings_demo_mode': 'Modo Demo',
+      'settings_exit_demo': 'Salir Demo',
+      'settings_configured': 'Configurado • Toca para editar',
+      'demo_banner': 'Modo Demo. Conéctate al Wi-Fi de casa o configura el Hub en Ajustes.',
+      'more_apps': 'Más apps',
+      'share_photo_now': 'Enviar foto ahora',
+      'email': 'Correo',
+    },
+  };
+}

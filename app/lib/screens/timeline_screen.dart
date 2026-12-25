@@ -2,14 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:video_player/video_player.dart';
+import '../l10n/app_i18n.dart';
 import '../models/hub_models.dart';
 import '../services/hub_api.dart';
 import '../theme/app_theme.dart';
 
 class TimelineScreen extends StatefulWidget {
   final HubApi api;
+  final AppPrefs prefs;
 
-  const TimelineScreen({super.key, required this.api});
+  const TimelineScreen({super.key, required this.api, required this.prefs});
 
   @override
   State<TimelineScreen> createState() => _TimelineScreenState();
@@ -80,9 +82,9 @@ class _TimelineScreenState extends State<TimelineScreen> {
     final today = DateTime(now.year, now.month, now.day);
     final target = DateTime(dt.year, dt.month, dt.day);
     final diff = today.difference(target).inDays;
-    if (diff == 0) return 'Hoje';
-    if (diff == 1) return 'Ontem';
-    return DateFormat('dd MMM', 'pt_BR').format(dt);
+    if (diff == 0) return widget.prefs.t('today');
+    if (diff == 1) return widget.prefs.t('yesterday');
+    return DateFormat('dd MMM', widget.prefs.intlLocale).format(dt);
   }
 
   Map<String, List<TimelineItem>> _groupByDay(List<TimelineItem> items) {
@@ -267,25 +269,25 @@ class _TimelineScreenState extends State<TimelineScreen> {
                     child: Row(
                       children: [
                         _FilterPill(
-                          label: 'Tudo (${widget.api.timeline.length})',
+                          label: '${widget.prefs.t('filter_all')} (${widget.api.timeline.length})',
                           selected: _filter == 'all',
                           onTap: () => setState(() => _filter = 'all'),
                         ),
                         const SizedBox(width: 8),
                         _FilterPill(
-                          label: '🎬 Vídeos',
+                          label: widget.prefs.t('filter_videos'),
                           selected: _filter == 'video',
                           onTap: () => setState(() => _filter = 'video'),
                         ),
                         const SizedBox(width: 8),
                         _FilterPill(
-                          label: '📸 Fotos',
+                          label: widget.prefs.t('filter_photos'),
                           selected: _filter == 'snapshot',
                           onTap: () => setState(() => _filter = 'snapshot'),
                         ),
                         const SizedBox(width: 8),
                         _FilterPill(
-                          label: '✨ Com IA',
+                          label: widget.prefs.t('filter_ai'),
                           selected: _filter == 'ai',
                           onTap: () => setState(() => _filter = 'ai'),
                         ),
@@ -613,13 +615,15 @@ class _FilterPill extends StatelessWidget {
       selected: selected,
       onSelected: (_) => onTap(),
       selectedColor: AppTheme.cyan.withValues(alpha: 0.22),
-      backgroundColor: AppTheme.surface,
+      backgroundColor: AppTheme.cardSurface(context),
       labelStyle: TextStyle(
-        color: selected ? AppTheme.cyan : AppTheme.textPrimary,
+        color: selected
+            ? (AppTheme.isDark(context) ? AppTheme.cyan : AppTheme.lightCyan)
+            : AppTheme.primaryText(context),
         fontWeight: FontWeight.w700,
         fontSize: 12.5,
       ),
-      side: BorderSide(color: selected ? AppTheme.cyan : Colors.white.withValues(alpha: 0.08)),
+      side: BorderSide(color: selected ? AppTheme.cyan : AppTheme.borderSubtle(context)),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(99)),
     );
   }
