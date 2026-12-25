@@ -1,0 +1,524 @@
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../models/hub_models.dart';
+
+class HubApi extends ChangeNotifier {
+  static const _hubUrlKey = 'c200_hub_url';
+  static const _demoPrefKey = 'c200_force_demo';
+
+  String _hubUrl = _defaultHubUrl();
+  bool _forceDemo = false;
+  HubStatus _status = HubStatus.demo();
+  HubSettingsModel _settings = HubSettingsModel();
+  List<TimelineItem> _timeline = [];
+  List<PtzPreset> _presets = [];
+  bool _loadingTimeline = false;
+
+  String get hubUrl => _hubUrl;
+  bool get forceDemo => _forceDemo;
+  bool get isDemoMode => _forceDemo || !_status.online;
+  HubStatus get status => _status;
+  HubSettingsModel get settings => _settings;
+  List<TimelineItem> get timeline => _timeline;
+  List<PtzPreset> get presets => _presets;
+  bool get loadingTimeline => _loadingTimeline;
+
+  static String _defaultHubUrl() {
+    if (kIsWeb) {
+      final host = Uri.base.host;
+      if (host == 'localhost' || host == '127.0.0.1') {
+        return 'http://localhost:8787';
+      }
+      return 'http://192.168.15.14:8787';
+    }
+    return 'http://192.168.15.14:8787';
+  }
+
+  String resolveUrl(String path) {
+    if (path.startsWith('http://') || path.startsWith('https://')) return path;
+    final base = _hubUrl.endsWith('/') ? _hubUrl.substring(0, _hubUrl.length - 1) : _hubUrl;
+    return '$base$path';
+  }
+
+  String get liveMjpegUrl => resolveUrl('/api/live/mjpeg');
+  String get liveSnapshotUrl => resolveUrl('/api/snapshot');
+
+  Future<void> init() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedUrl = prefs.getString(_hubUrlKey);
+    if (savedUrl != null && savedUrl.trim().isNotEmpty) {
+      _hubUrl = savedUrl.trim();
+    }
+    _forceDemo = prefs.getBool(_demoPrefKey) ?? false;
+    await refreshAll();
+  }
+
+  Future<void> setHubUrl(String url) async {
+    final cleaned = url.trim().replaceAll(RegExp(r'/+$'), '');
+    if (cleaned.isEmpty) return;
+    _hubUrl = cleaned;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_hubUrlKey, _hubUrl);
+    notifyListeners();
+    await refreshAll();
+  }
+
+  Future<void> setForceDemo(bool value) async {
+    _forceDemo = value;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_demoPrefKey, value);
+    if (value) {
+      _status = HubStatus.demo();
+      _timeline = _buildDemoTimeline();
+      _presets = _buildDemoPresets();
+      notifyListeners();
+    } else {
+      await refreshAll();
+    }
+  }
+
+  Future<void> refreshAll() async {
+    if (_forceDemo) {
+      _status = HubStatus.demo();
+      _timeline = _buildDemoTimeline();
+      _presets = _buildDemoPresets();
+      notifyListeners();
+      return;
+    }
+
+    await fetchStatus();
+    if (_status.online) {
+      await Future.wait([
+        fetchSettings(),
+        fetchTimeline(),
+        fetchPresets(),
+      ]);
+    } else {
+      _timeline = _buildDemoTimeline();
+      _presets = _buildDemoPresets();
+      notifyListeners();
+    }
+  }
+
+  Future<bool> fetchStatus() async {
+    if (_forceDemo) {
+      _status = HubStatus.demo();
+      notifyListeners();
+      return false;
+    }
+    try {
+      final resp = await http
+          .get(Uri.parse(resolveUrl('/api/status')))
+          .timeout(const Duration(seconds: 4));
+      if (resp.statusCode == 200) {
+        final json = jsonDecode(resp.body) as Map<String, dynamic>;
+        _status = HubStatus.fromJson(json);
+        notifyListeners();
+        return true;
+      }
+    } catch (_) {
+      // Hub unreachable -> fallback to demo mode
+    }
+    _status = HubStatus.demo();
+    notifyListeners();
+    return false;
+  }
+
+  Future<Map<String, dynamic>> testCamera() async {
+    if (isDemoMode) {
+      return {
+        'ok': false,
+        'error': 'Hub local offline. Conecte na mesma rede Wi-Fi ou inicie o Hub no Mac.',
+      };
+    }
+    final resp = await http
+        .get(Uri.parse(resolveUrl('/api/camera/test')))
+        .timeout(const Duration(seconds: 12));
+    return jsonDecode(resp.body) as Map<String, dynamic>;
+  }
+
+  Future<void> fetchSettings() async {
+    if (isDemoMode) return;
+    try {
+      final resp = await http
+          .get(Uri.parse(resolveUrl('/api/settings')))
+          .timeout(const Duration(seconds: 5));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        if (data['settings'] is Map<String, dynamic>) {
+          _settings = HubSettingsModel.fromJson(data['settings'] as Map<String, dynamic>);
+          notifyListeners();
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> saveSettings(Map<String, dynamic> patch) async {
+    if (isDemoMode) return false;
+    final resp = await http
+        .put(
+          Uri.parse(resolveUrl('/api/settings')),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(patch),
+        )
+        .timeout(const Duration(seconds: 8));
+    if (resp.statusCode == 200) {
+      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      if (data['settings'] is Map<String, dynamic>) {
+        _settings = HubSettingsModel.fromJson(data['settings'] as Map<String, dynamic>);
+      }
+      await fetchStatus();
+      notifyListeners();
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> movePtz(double pan, double tilt, {int durationMs = 450}) async {
+    if (isDemoMode) return;
+    await http
+        .post(
+          Uri.parse(resolveUrl('/api/ptz/move')),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'pan': pan, 'tilt': tilt, 'durationMs': durationMs}),
+        )
+        .timeout(const Duration(seconds: 5));
+  }
+
+  Future<void> stopPtz() async {
+    if (isDemoMode) return;
+    await http.post(Uri.parse(resolveUrl('/api/ptz/stop'))).timeout(const Duration(seconds: 4));
+  }
+
+  Future<void> gotoHome() async {
+    if (isDemoMode) return;
+    await http.post(Uri.parse(resolveUrl('/api/ptz/home'))).timeout(const Duration(seconds: 5));
+  }
+
+  Future<void> fetchPresets() async {
+    if (isDemoMode) {
+      _presets = _buildDemoPresets();
+      notifyListeners();
+      return;
+    }
+    try {
+      final resp = await http
+          .get(Uri.parse(resolveUrl('/api/ptz/presets')))
+          .timeout(const Duration(seconds: 5));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        final list = (data['presets'] as List? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(PtzPreset.fromJson)
+            .toList();
+        _presets = list;
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> gotoPreset(String token) async {
+    if (isDemoMode) return;
+    await http
+        .post(Uri.parse(resolveUrl('/api/ptz/presets/${Uri.encodeComponent(token)}/goto')))
+        .timeout(const Duration(seconds: 5));
+  }
+
+  Future<void> savePreset(String name) async {
+    if (isDemoMode) {
+      _presets = [..._presets, PtzPreset(token: '${_presets.length + 1}', name: name)];
+      notifyListeners();
+      return;
+    }
+    await http
+        .post(
+          Uri.parse(resolveUrl('/api/ptz/presets')),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'name': name}),
+        )
+        .timeout(const Duration(seconds: 6));
+    await fetchPresets();
+  }
+
+  Future<TimelineItem?> captureSnapshot() async {
+    if (isDemoMode) {
+      final now = DateTime.now();
+      final demoItem = TimelineItem(
+        id: 'demo_snap_${now.millisecondsSinceEpoch}',
+        type: 'snapshot',
+        date: _dateStr(now),
+        timestamp: now,
+        filename: 'snap_demo_${now.hour}-${now.minute}.jpg',
+        sizeBytes: 145000,
+        mediaUrl: '',
+        thumbUrl: '',
+        isDemo: true,
+      );
+      _timeline = [demoItem, ..._timeline];
+      notifyListeners();
+      return demoItem;
+    }
+    final resp = await http
+        .post(Uri.parse(resolveUrl('/api/snapshots')))
+        .timeout(const Duration(seconds: 12));
+    if (resp.statusCode == 200) {
+      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      if (data['item'] is Map<String, dynamic>) {
+        final item = TimelineItem.fromJson(data['item'] as Map<String, dynamic>);
+        _timeline = [item, ..._timeline];
+        notifyListeners();
+        return item;
+      }
+    }
+    return null;
+  }
+
+  Future<Uint8List?> fetchSnapshotBytes({String? relativeUrl}) async {
+    if (isDemoMode) return null;
+    try {
+      final url = relativeUrl != null && relativeUrl.isNotEmpty
+          ? resolveUrl(relativeUrl)
+          : liveSnapshotUrl;
+      final resp = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200 && resp.bodyBytes.length > 100) {
+        return resp.bodyBytes;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> fetchTimeline() async {
+    _loadingTimeline = true;
+    notifyListeners();
+    try {
+      if (isDemoMode) {
+        _timeline = _buildDemoTimeline();
+      } else {
+        final resp = await http
+            .get(Uri.parse(resolveUrl('/api/timeline?limit=250')))
+            .timeout(const Duration(seconds: 8));
+        if (resp.statusCode == 200) {
+          final data = jsonDecode(resp.body) as Map<String, dynamic>;
+          _timeline = (data['items'] as List? ?? const [])
+              .whereType<Map<String, dynamic>>()
+              .map(TimelineItem.fromJson)
+              .toList();
+        }
+      }
+    } catch (_) {
+      if (_timeline.isEmpty) _timeline = _buildDemoTimeline();
+    } finally {
+      _loadingTimeline = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> toggleRecording(bool enabled) async {
+    if (isDemoMode) {
+      _status = HubStatus(
+        online: false,
+        demoMode: true,
+        cameraName: _status.cameraName,
+        cameraIp: _status.cameraIp,
+        lanIp: _status.lanIp,
+        recording: enabled,
+        totalBytes: _status.totalBytes,
+        maxBytes: _status.maxBytes,
+        videoCount: _status.videoCount,
+        snapshotCount: _status.snapshotCount,
+        aiProvider: _status.aiProvider,
+        aiModel: _status.aiModel,
+      );
+      notifyListeners();
+      return;
+    }
+    await http
+        .post(
+          Uri.parse(resolveUrl('/api/recording/toggle')),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'enabled': enabled}),
+        )
+        .timeout(const Duration(seconds: 5));
+    await fetchStatus();
+  }
+
+  Future<void> deleteItem(String id) async {
+    _timeline = _timeline.where((e) => e.id != id).toList();
+    notifyListeners();
+    if (!isDemoMode) {
+      await http
+          .delete(Uri.parse(resolveUrl('/api/timeline/${Uri.encodeComponent(id)}')))
+          .timeout(const Duration(seconds: 5));
+    }
+  }
+
+  Future<AiSummary> summarizeItem(String itemId, {String? prompt}) async {
+    if (isDemoMode) {
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      final summary = AiSummary(
+        id: itemId,
+        title: 'Movimento tranquilo na sala ✨',
+        summary:
+            'A câmera Tapo C200 registrou boa iluminação e ambiente calmo. Um breve movimento passou próximo à entrada sem sinal de alerta.',
+        alertLevel: 'activity',
+        tags: const ['sala', 'movimento-leve', 'demo-ia'],
+        events: const [
+          AiEvent(time: '00:02', icon: '👀', description: 'Enquadramento nítido e estável.'),
+          AiEvent(time: '00:14', icon: '🚶', description: 'Passagem rápida próxima à porta.'),
+          AiEvent(time: '00:26', icon: '✅', description: 'Ambiente volta ao repouso.'),
+        ],
+        generatedAt: DateTime.now(),
+        provider: 'demo',
+      );
+      _attachSummary(itemId, summary);
+      return summary;
+    }
+
+    final resp = await http
+        .post(
+          Uri.parse(resolveUrl('/api/ai/summarize')),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'itemId': itemId, if (prompt != null && prompt.isNotEmpty) 'prompt': prompt}),
+        )
+        .timeout(const Duration(seconds: 35));
+
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    if (resp.statusCode != 200 || data['ok'] != true) {
+      throw Exception(data['error'] ?? 'Falha ao gerar resumo com IA.');
+    }
+    final summary = AiSummary.fromJson(data['summary'] as Map<String, dynamic>);
+    _attachSummary(itemId, summary);
+    return summary;
+  }
+
+  void _attachSummary(String itemId, AiSummary summary) {
+    _timeline = _timeline.map((e) => e.id == itemId ? e.copyWith(aiSummary: summary) : e).toList();
+    notifyListeners();
+  }
+
+  Future<void> shareViaWhatsApp({required String text, String? phone}) async {
+    final targetPhone = (phone ?? _settings.whatsappDefaultNumber).replaceAll(RegExp(r'\D'), '');
+    final encoded = Uri.encodeComponent(text);
+    final url = targetPhone.isNotEmpty
+        ? 'https://wa.me/$targetPhone?text=$encoded'
+        : 'https://wa.me/?text=$encoded';
+    await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+  }
+
+  Future<void> shareViaEmail({
+    required String subject,
+    required String message,
+    String? to,
+    String? itemId,
+    bool attachLiveSnapshot = false,
+  }) async {
+    if (!isDemoMode && _settings.hasSmtpPass) {
+      final resp = await http
+          .post(
+            Uri.parse(resolveUrl('/api/share/email')),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'to': to ?? _settings.emailDefaultTo,
+              'subject': subject,
+              'message': message,
+              'itemId': itemId,
+              'attachLiveSnapshot': attachLiveSnapshot,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+      if (resp.statusCode == 200) return;
+    }
+    // Fallback to mailto: so it ALWAYS works even without SMTP configured!
+    final target = to ?? _settings.emailDefaultTo;
+    final mailto = Uri(
+      scheme: 'mailto',
+      path: target,
+      queryParameters: {'subject': subject, 'body': message},
+    );
+    await launchUrl(mailto, mode: LaunchMode.externalApplication);
+  }
+
+  Future<void> nativeShare({required String text, Uint8List? imageBytes, String? filename}) async {
+    if (imageBytes != null && imageBytes.isNotEmpty) {
+      final xfile = XFile.fromData(
+        imageBytes,
+        mimeType: 'image/jpeg',
+        name: filename ?? 'c200_snapshot.jpg',
+      );
+      await SharePlus.instance.share(
+        ShareParams(files: [xfile], text: text),
+      );
+      return;
+    }
+    await SharePlus.instance.share(ShareParams(text: text));
+  }
+
+  static String _dateStr(DateTime dt) =>
+      '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+
+  List<PtzPreset> _buildDemoPresets() => const [
+        PtzPreset(token: '1', name: 'Entrada'),
+        PtzPreset(token: '2', name: 'Sala'),
+        PtzPreset(token: '3', name: 'Janela'),
+      ];
+
+  List<TimelineItem> _buildDemoTimeline() {
+    final now = DateTime.now();
+    final items = <TimelineItem>[];
+    final specs = [
+      (0, 10, 'video', true),
+      (0, 35, 'snapshot', false),
+      (0, 95, 'video', false),
+      (0, 180, 'video', true),
+      (1, 60, 'video', true),
+      (1, 140, 'snapshot', false),
+      (1, 260, 'video', false),
+      (2, 90, 'video', false),
+      (2, 210, 'snapshot', true),
+      (3, 120, 'video', false),
+      (4, 150, 'video', true),
+      (4, 300, 'snapshot', false),
+    ];
+    for (var i = 0; i < specs.length; i++) {
+      final (daysAgo, minsAgo, type, hasAi) = specs[i];
+      final ts = now.subtract(Duration(days: daysAgo, minutes: minsAgo));
+      final id = 'demo_${type}_$i';
+      items.add(
+        TimelineItem(
+          id: id,
+          type: type,
+          date: _dateStr(ts),
+          timestamp: ts,
+          filename: type == 'video' ? '${_dateStr(ts)}_${ts.hour}-${ts.minute}.mp4' : 'snap_$i.jpg',
+          sizeBytes: type == 'video' ? 4_200_000 : 180_000,
+          durationSeconds: type == 'video' ? 30 : null,
+          mediaUrl: '',
+          thumbUrl: '',
+          isDemo: true,
+          aiSummary: hasAi
+              ? AiSummary(
+                  id: id,
+                  title: i.isEven ? 'Chegada na porta principal 🚪' : 'Pet descansando no sofá 🐾',
+                  summary: i.isEven
+                      ? 'Pessoa entrou pela porta principal carregando sacolas e acendeu a luz da sala.'
+                      : 'Ambiente super tranquilo, luz natural constante e movimento suave do pet.',
+                  alertLevel: i.isEven ? 'activity' : 'calm',
+                  tags: i.isEven ? const ['entrada', 'pessoa', 'luz'] : const ['pet', 'tranquilo'],
+                  events: const [
+                    AiEvent(time: '00:03', icon: '⚡', description: 'Movimento detectado no centro.'),
+                    AiEvent(time: '00:18', icon: '✅', description: 'Situação normalizada.'),
+                  ],
+                  generatedAt: ts,
+                  provider: 'demo',
+                )
+              : null,
+        ),
+      );
+    }
+    return items;
+  }
+}

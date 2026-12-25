@@ -1,0 +1,21 @@
+# Secrets & credentials
+*.key
+.env
+.env.*
+hub/data/
+
+# Node
+node_modules/
+hub/dist/
+
+# Flutter
+app/.dart_tool/
+app/build/
+app/.flutter-plugins*
+app/.packages
+app/ios/Pods/
+app/ios/.symlinks/
+app/android/.gradle/
+
+# OS
+.DS_Store

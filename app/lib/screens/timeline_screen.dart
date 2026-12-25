@@ -1,0 +1,769 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
+import 'package:video_player/video_player.dart';
+import '../models/hub_models.dart';
+import '../services/hub_api.dart';
+import '../theme/app_theme.dart';
+
+class TimelineScreen extends StatefulWidget {
+  final HubApi api;
+
+  const TimelineScreen({super.key, required this.api});
+
+  @override
+  State<TimelineScreen> createState() => _TimelineScreenState();
+}
+
+class _TimelineScreenState extends State<TimelineScreen> {
+  final ScrollController _scrollCtrl = ScrollController();
+  String _filter = 'all'; // all | video | snapshot | ai
+  bool _isScrubbing = false;
+  double _scrubFraction = 0.0;
+  String _scrubLabel = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollCtrl.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scrollCtrl.removeListener(_onScroll);
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  List<TimelineItem> get _filteredItems {
+    return widget.api.timeline.where((item) {
+      if (_filter == 'video') return item.isVideo;
+      if (_filter == 'snapshot') return !item.isVideo;
+      if (_filter == 'ai') return item.aiSummary != null;
+      return true;
+    }).toList();
+  }
+
+  void _onScroll() {
+    if (_isScrubbing || !_scrollCtrl.hasClients) return;
+    final max = _scrollCtrl.position.maxScrollExtent;
+    if (max <= 0) return;
+    final frac = (_scrollCtrl.offset / max).clamp(0.0, 1.0);
+    if ((frac - _scrubFraction).abs() > 0.01) {
+      setState(() => _scrubFraction = frac);
+    }
+  }
+
+  void _handleScrub(double localY, double trackHeight, List<TimelineItem> items) {
+    if (items.isEmpty || trackHeight <= 0) return;
+    final frac = (localY / trackHeight).clamp(0.0, 1.0);
+    final idx = (frac * (items.length - 1)).round().clamp(0, items.length - 1);
+    final ts = items[idx].timestamp;
+    final label = '${_friendlyDay(ts)} • ${DateFormat('HH:mm').format(ts)}';
+
+    setState(() {
+      _isScrubbing = true;
+      _scrubFraction = frac;
+      _scrubLabel = label;
+    });
+
+    if (_scrollCtrl.hasClients && _scrollCtrl.position.maxScrollExtent > 0) {
+      _scrollCtrl.jumpTo(frac * _scrollCtrl.position.maxScrollExtent);
+    }
+  }
+
+  String _friendlyDay(DateTime dt) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(dt.year, dt.month, dt.day);
+    final diff = today.difference(target).inDays;
+    if (diff == 0) return 'Hoje';
+    if (diff == 1) return 'Ontem';
+    return DateFormat('dd MMM', 'pt_BR').format(dt);
+  }
+
+  Map<String, List<TimelineItem>> _groupByDay(List<TimelineItem> items) {
+    final map = <String, List<TimelineItem>>{};
+    for (final item in items) {
+      final key = _friendlyDay(item.timestamp);
+      map.putIfAbsent(key, () => []).add(item);
+    }
+    return map;
+  }
+
+  void _openItemModal(TimelineItem item) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.bg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (_) => _MediaDetailSheet(api: widget.api, initialItem: item),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = _filteredItems;
+    final grouped = _groupByDay(items);
+    final isWide = MediaQuery.of(context).size.width > 720;
+    final cols = isWide ? 5 : 3;
+
+    return Column(
+      children: [
+        // Filter pills bar
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+          child: Row(
+            children: [
+              _FilterPill(
+                label: 'Tudo (${widget.api.timeline.length})',
+                selected: _filter == 'all',
+                onTap: () => setState(() => _filter = 'all'),
+              ),
+              const SizedBox(width: 8),
+              _FilterPill(
+                label: '🎬 Vídeos',
+                selected: _filter == 'video',
+                onTap: () => setState(() => _filter = 'video'),
+              ),
+              const SizedBox(width: 8),
+              _FilterPill(
+                label: '📸 Fotos',
+                selected: _filter == 'snapshot',
+                onTap: () => setState(() => _filter = 'snapshot'),
+              ),
+              const SizedBox(width: 8),
+              _FilterPill(
+                label: '✨ Com IA',
+                selected: _filter == 'ai',
+                onTap: () => setState(() => _filter = 'ai'),
+              ),
+            ],
+          ),
+        ),
+
+        // Google Photos-style scrollable timeline + right-edge draggable Time Scrubber
+        Expanded(
+          child: items.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.photo_library_outlined, size: 52, color: AppTheme.textMuted),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Nenhum registro encontrado neste filtro',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 8),
+                      TextButton.icon(
+                        onPressed: widget.api.fetchTimeline,
+                        icon: const Icon(Icons.refresh_rounded),
+                        label: const Text('Atualizar'),
+                      ),
+                    ],
+                  ),
+                )
+              : LayoutBuilder(
+                  builder: (context, constraints) {
+                    final trackH = (constraints.maxHeight - 40).clamp(120.0, 2000.0);
+                    return Stack(
+                      children: [
+                        RefreshIndicator(
+                          color: AppTheme.cyan,
+                          onRefresh: widget.api.fetchTimeline,
+                          child: CustomScrollView(
+                            controller: _scrollCtrl,
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            slivers: [
+                              for (final entry in grouped.entries) ...[
+                                SliverToBoxAdapter(
+                                  child: Padding(
+                                    padding: const EdgeInsets.fromLTRB(16, 14, 40, 8),
+                                    child: Row(
+                                      children: [
+                                        Text(
+                                          entry.key,
+                                          style: const TextStyle(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w800,
+                                            letterSpacing: -0.2,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: AppTheme.surfaceHigh,
+                                            borderRadius: BorderRadius.circular(99),
+                                          ),
+                                          child: Text(
+                                            '${entry.value.length}',
+                                            style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                SliverPadding(
+                                  padding: const EdgeInsets.fromLTRB(12, 0, 28, 8),
+                                  sliver: SliverGrid(
+                                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                                      crossAxisCount: cols,
+                                      crossAxisSpacing: 6,
+                                      mainAxisSpacing: 6,
+                                      childAspectRatio: 1.0,
+                                    ),
+                                    delegate: SliverChildBuilderDelegate(
+                                      (ctx, index) {
+                                        final item = entry.value[index];
+                                        return _TimelineTile(
+                                          item: item,
+                                          api: widget.api,
+                                          onTap: () => _openItemModal(item),
+                                        );
+                                      },
+                                      childCount: entry.value.length,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              const SliverToBoxAdapter(child: SizedBox(height: 60)),
+                            ],
+                          ),
+                        ),
+
+                        // Google Photos-style right-edge Time Scrubber!
+                        Positioned(
+                          right: 4,
+                          top: 16,
+                          bottom: 16,
+                          width: 32,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.translucent,
+                            onVerticalDragStart: (d) {
+                              HapticFeedback.selectionClick();
+                              _handleScrub(d.localPosition.dy, trackH, items);
+                            },
+                            onVerticalDragUpdate: (d) =>
+                                _handleScrub(d.localPosition.dy, trackH, items),
+                            onVerticalDragEnd: (_) => setState(() => _isScrubbing = false),
+                            onTapDown: (d) => _handleScrub(d.localPosition.dy, trackH, items),
+                            onTapUp: (_) => setState(() => _isScrubbing = false),
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                // Subtle track line
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: Container(
+                                    width: 3,
+                                    margin: const EdgeInsets.only(right: 5),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(99),
+                                    ),
+                                  ),
+                                ),
+                                // Draggable handle
+                                Positioned(
+                                  right: 0,
+                                  top: (_scrubFraction * (trackH - 42)).clamp(0.0, trackH - 42),
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 120),
+                                    width: _isScrubbing ? 24 : 18,
+                                    height: 42,
+                                    decoration: BoxDecoration(
+                                      color: _isScrubbing ? AppTheme.cyan : AppTheme.surfaceHigh,
+                                      borderRadius: BorderRadius.circular(99),
+                                      border: Border.all(color: AppTheme.cyan, width: 1.5),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: AppTheme.cyan.withValues(alpha: 0.35),
+                                          blurRadius: 10,
+                                        ),
+                                      ],
+                                    ),
+                                    child: Icon(
+                                      Icons.unfold_more_rounded,
+                                      size: 14,
+                                      color: _isScrubbing ? Colors.black : AppTheme.cyan,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+
+                        // Floating Date/Time Bubble while scrubbing
+                        if (_isScrubbing && _scrubLabel.isNotEmpty)
+                          Positioned(
+                            right: 44,
+                            top: (_scrubFraction * (trackH - 42) + 16).clamp(16.0, trackH - 12),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: AppTheme.cyan,
+                                borderRadius: BorderRadius.circular(99),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.45),
+                                    blurRadius: 14,
+                                  ),
+                                ],
+                              ),
+                              child: Text(
+                                _scrubLabel,
+                                style: const TextStyle(
+                                  color: Color(0xFF04101B),
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class _FilterPill extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _FilterPill({required this.label, required this.selected, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      onSelected: (_) => onTap(),
+      selectedColor: AppTheme.cyan.withValues(alpha: 0.22),
+      backgroundColor: AppTheme.surface,
+      labelStyle: TextStyle(
+        color: selected ? AppTheme.cyan : AppTheme.textPrimary,
+        fontWeight: FontWeight.w700,
+        fontSize: 12.5,
+      ),
+      side: BorderSide(color: selected ? AppTheme.cyan : Colors.white.withValues(alpha: 0.08)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(99)),
+    );
+  }
+}
+
+class _TimelineTile extends StatelessWidget {
+  final TimelineItem item;
+  final HubApi api;
+  final VoidCallback onTap;
+
+  const _TimelineTile({required this.item, required this.api, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final timeStr = DateFormat('HH:mm').format(item.timestamp);
+    return GestureDetector(
+      onTap: onTap,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (item.isDemo || item.thumbUrl.isEmpty)
+              Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: item.isVideo
+                        ? const [Color(0xFF1A294B), Color(0xFF2B1C4E)]
+                        : const [Color(0xFF123548), Color(0xFF1D2744)],
+                  ),
+                ),
+                child: Icon(
+                  item.isVideo ? Icons.play_circle_fill_rounded : Icons.photo_camera_rounded,
+                  color: Colors.white24,
+                  size: 36,
+                ),
+              )
+            else
+              Image.network(
+                api.resolveUrl(item.thumbUrl),
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stackTrace) => Container(
+                  color: AppTheme.surfaceHigh,
+                  child: const Icon(Icons.broken_image_outlined, color: AppTheme.textMuted),
+                ),
+              ),
+
+            // Bottom gradient + time
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Colors.transparent, Colors.black87],
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Text(
+                      timeStr,
+                      style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700),
+                    ),
+                    const Spacer(),
+                    if (item.isVideo)
+                      Text(
+                        '${item.durationSeconds ?? 30}s',
+                        style: const TextStyle(fontSize: 10, color: Colors.white70),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+
+            // AI badge
+            if (item.aiSummary != null)
+              Positioned(
+                top: 5,
+                right: 5,
+                child: Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: AppTheme.violet.withValues(alpha: 0.9),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.auto_awesome_rounded, size: 11, color: Colors.white),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MediaDetailSheet extends StatefulWidget {
+  final HubApi api;
+  final TimelineItem initialItem;
+
+  const _MediaDetailSheet({required this.api, required this.initialItem});
+
+  @override
+  State<_MediaDetailSheet> createState() => _MediaDetailSheetState();
+}
+
+class _MediaDetailSheetState extends State<_MediaDetailSheet> {
+  late TimelineItem _item;
+  VideoPlayerController? _videoCtrl;
+  bool _videoReady = false;
+  bool _summarizing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _item = widget.initialItem;
+    if (_item.isVideo && !_item.isDemo && _item.mediaUrl.isNotEmpty) {
+      _videoCtrl = VideoPlayerController.networkUrl(Uri.parse(widget.api.resolveUrl(_item.mediaUrl)))
+        ..initialize().then((_) {
+          if (mounted) {
+            setState(() => _videoReady = true);
+            _videoCtrl?.play();
+          }
+        });
+    }
+  }
+
+  @override
+  void dispose() {
+    _videoCtrl?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _runAiSummary() async {
+    setState(() => _summarizing = true);
+    try {
+      final summary = await widget.api.summarizeItem(_item.id);
+      if (mounted) {
+        setState(() => _item = _item.copyWith(aiSummary: summary));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('IA: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _summarizing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final summary = _item.aiSummary;
+    final formattedDate = DateFormat('dd/MM/yyyy • HH:mm:ss').format(_item.timestamp);
+
+    return DraggableScrollableSheet(
+      initialChildSize: 0.86,
+      minChildSize: 0.5,
+      maxChildSize: 0.96,
+      expand: false,
+      builder: (_, scrollCtrl) => ListView(
+        controller: scrollCtrl,
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 32),
+        children: [
+          Center(
+            child: Container(
+              width: 42,
+              height: 4,
+              decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(99)),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Icon(_item.isVideo ? Icons.movie_rounded : Icons.photo_rounded, color: AppTheme.cyan),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _item.isVideo ? 'Gravação C200' : 'Instantâneo C200',
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                    ),
+                    Text(formattedDate, style: const TextStyle(fontSize: 12, color: AppTheme.textMuted)),
+                  ],
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.delete_outline_rounded, color: AppTheme.coral),
+                onPressed: () async {
+                  await widget.api.deleteItem(_item.id);
+                  if (context.mounted) Navigator.pop(context);
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          // Media viewer
+          ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: AspectRatio(
+              aspectRatio: 16 / 9,
+              child: _item.isDemo
+                  ? Container(
+                      color: AppTheme.surfaceHigh,
+                      alignment: Alignment.center,
+                      child: const Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.smart_display_rounded, size: 48, color: AppTheme.cyan),
+                          SizedBox(height: 8),
+                          Text('Clipe de Demonstração', style: TextStyle(fontWeight: FontWeight.w700)),
+                        ],
+                      ),
+                    )
+                  : _item.isVideo
+                      ? (_videoReady && _videoCtrl != null
+                          ? Stack(
+                              alignment: Alignment.bottomCenter,
+                              children: [
+                                VideoPlayer(_videoCtrl!),
+                                VideoProgressIndicator(
+                                  _videoCtrl!,
+                                  allowScrubbing: true,
+                                  colors: const VideoProgressColors(playedColor: AppTheme.cyan),
+                                ),
+                              ],
+                            )
+                          : const ColoredBox(
+                              color: Colors.black,
+                              child: Center(child: CircularProgressIndicator(color: AppTheme.cyan)),
+                            ))
+                      : InteractiveViewer(
+                          child: Image.network(
+                            widget.api.resolveUrl(_item.mediaUrl),
+                            fit: BoxFit.contain,
+                          ),
+                        ),
+            ),
+          ),
+
+          const SizedBox(height: 14),
+
+          // Action buttons: AI Summary + WhatsApp + Email + Share
+          Row(
+            children: [
+              Expanded(
+                flex: 2,
+                child: FilledButton.icon(
+                  onPressed: _summarizing ? null : _runAiSummary,
+                  style: FilledButton.styleFrom(backgroundColor: AppTheme.violet, foregroundColor: Colors.white),
+                  icon: _summarizing
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.auto_awesome_rounded),
+                  label: Text(summary == null ? 'Resumir com IA' : 'Atualizar IA'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filledTonal(
+                tooltip: 'WhatsApp',
+                onPressed: () {
+                  final text = summary != null
+                      ? '🎥 ${summary.title}\n${summary.summary}\n($formattedDate)'
+                      : '🎥 Registro da Tapo C200 em $formattedDate';
+                  widget.api.shareViaWhatsApp(text: text);
+                },
+                icon: const Icon(Icons.chat_rounded, color: AppTheme.mint),
+              ),
+              const SizedBox(width: 6),
+              IconButton.filledTonal(
+                tooltip: 'E-mail',
+                onPressed: () async {
+                  final text = summary != null
+                      ? '${summary.title}\n\n${summary.summary}\n\nData: $formattedDate'
+                      : 'Registro da câmera Tapo C200 em $formattedDate';
+                  await widget.api.shareViaEmail(
+                    subject: '[Tapo C200] Registro $formattedDate',
+                    message: text,
+                    itemId: _item.id,
+                  );
+                },
+                icon: const Icon(Icons.mail_rounded, color: AppTheme.cyan),
+              ),
+              const SizedBox(width: 6),
+              IconButton.filledTonal(
+                tooltip: 'Compartilhar',
+                onPressed: () async {
+                  final bytes = !_item.isVideo && !_item.isDemo
+                      ? await widget.api.fetchSnapshotBytes(relativeUrl: _item.mediaUrl)
+                      : null;
+                  final text = summary?.summary ?? 'Registro da Tapo C200 ($formattedDate)';
+                  await widget.api.nativeShare(text: text, imageBytes: bytes, filename: _item.filename);
+                },
+                icon: const Icon(Icons.ios_share_rounded),
+              ),
+            ],
+          ),
+
+          if (summary != null) ...[
+            const SizedBox(height: 16),
+            Card(
+              color: AppTheme.surfaceHigh,
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.auto_awesome_rounded, color: AppTheme.violet, size: 18),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            summary.title,
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                          ),
+                        ),
+                        _AlertBadge(level: summary.alertLevel),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(summary.summary, style: const TextStyle(height: 1.4, fontSize: 13.5)),
+                    if (summary.events.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      for (final ev in summary.events)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('${ev.icon} ', style: const TextStyle(fontSize: 14)),
+                              Text(
+                                '${ev.time}  ',
+                                style: const TextStyle(
+                                  color: AppTheme.cyan,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                              Expanded(
+                                child: Text(ev.description, style: const TextStyle(fontSize: 12.5)),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                    if (summary.tags.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: summary.tags
+                            .map(
+                              (t) => Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.08),
+                                  borderRadius: BorderRadius.circular(99),
+                                ),
+                                child: Text('#$t', style: const TextStyle(fontSize: 11.5)),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _AlertBadge extends StatelessWidget {
+  final String level;
+
+  const _AlertBadge({required this.level});
+
+  @override
+  Widget build(BuildContext context) {
+    final (label, color) = switch (level) {
+      'alert' => ('Alerta', AppTheme.coral),
+      'activity' => ('Atividade', AppTheme.amber),
+      _ => ('Tranquilo', AppTheme.mint),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.2),
+        borderRadius: BorderRadius.circular(99),
+        border: Border.all(color: color),
+      ),
+      child: Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color)),
+    );
+  }
+}

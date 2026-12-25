@@ -1,0 +1,370 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  getRtspUrl,
+  loadSettings,
+  RECORDINGS_DIR,
+  SNAPSHOTS_DIR,
+  SUMMARIES_FILE,
+  THUMBS_DIR,
+} from './config.js';
+
+export interface AiSummaryRecord {
+  id: string;
+  title: string;
+  summary: string;
+  alertLevel: 'calm' | 'activity' | 'alert';
+  tags: string[];
+  events: Array<{ time: string; icon: string; description: string }>;
+  generatedAt: string;
+  provider: 'gemini' | 'demo';
+}
+
+export interface TimelineItem {
+  id: string;
+  type: 'video' | 'snapshot';
+  date: string; // YYYY-MM-DD
+  timestamp: string; // ISO
+  filename: string;
+  sizeBytes: number;
+  durationSeconds?: number;
+  mediaUrl: string;
+  thumbUrl: string;
+  aiSummary?: AiSummaryRecord;
+}
+
+class StorageRecorder {
+  private proc: ChildProcess | null = null;
+  private isStopping = false;
+  private thumbScanInterval: NodeJS.Timeout | null = null;
+  private cleanupInterval: NodeJS.Timeout | null = null;
+
+  public getStatus() {
+    const stats = this.getStorageStats();
+    return {
+      recording: this.proc !== null,
+      ...stats,
+    };
+  }
+
+  public start() {
+    if (this.proc) return;
+    const settings = loadSettings();
+    if (!settings.recordingEnabled) return;
+
+    this.isStopping = false;
+    const todayDir = path.join(RECORDINGS_DIR, this.todayFolder());
+    fs.mkdirSync(todayDir, { recursive: true });
+
+    const rtspUrl = getRtspUrl(settings);
+    const outPattern = path.join(RECORDINGS_DIR, '%Y-%m-%d_%H-%M-%S.mp4');
+
+    const args = [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-rtsp_transport',
+      'tcp',
+      '-i',
+      rtspUrl,
+      '-c:v',
+      'copy',
+      '-c:a',
+      'aac',
+      '-ar',
+      '16000',
+      '-f',
+      'segment',
+      '-segment_time',
+      String(Math.max(15, settings.segmentSeconds)),
+      '-segment_format',
+      'mp4',
+      '-segment_format_options',
+      'movflags=+faststart',
+      '-reset_timestamps',
+      '1',
+      '-strftime',
+      '1',
+      outPattern,
+    ];
+
+    const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    this.proc = proc;
+
+    proc.on('exit', () => {
+      if (this.proc === proc) {
+        this.proc = null;
+        if (!this.isStopping && loadSettings().recordingEnabled) {
+          setTimeout(() => this.start(), 5000);
+        }
+      }
+    });
+
+    if (!this.thumbScanInterval) {
+      this.thumbScanInterval = setInterval(() => {
+        this.generateMissingThumbnails().catch(() => {});
+      }, 15000);
+    }
+    if (!this.cleanupInterval) {
+      this.cleanupInterval = setInterval(() => {
+        this.enforceRetention();
+      }, 5 * 60 * 1000);
+    }
+  }
+
+  public stop() {
+    this.isStopping = true;
+    if (this.proc) {
+      this.proc.kill('SIGINT');
+      this.proc = null;
+    }
+  }
+
+  public restart() {
+    this.stop();
+    setTimeout(() => this.start(), 800);
+  }
+
+  private todayFolder(): string {
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  public async generateMissingThumbnails(): Promise<void> {
+    if (!fs.existsSync(RECORDINGS_DIR)) return;
+    const files = fs
+      .readdirSync(RECORDINGS_DIR)
+      .filter((f) => f.endsWith('.mp4'))
+      .sort()
+      .reverse();
+
+    // Skip the most recent file if currently being written (mtime < 5s)
+    const now = Date.now();
+    for (const file of files.slice(0, 60)) {
+      const fullPath = path.join(RECORDINGS_DIR, file);
+      const stat = fs.statSync(fullPath);
+      if (now - stat.mtimeMs < 5000 || stat.size < 10_000) continue;
+
+      const thumbPath = path.join(THUMBS_DIR, file.replace(/\.mp4$/, '.jpg'));
+      if (fs.existsSync(thumbPath)) continue;
+
+      await new Promise<void>((resolve) => {
+        const p = spawn(
+          'ffmpeg',
+          [
+            '-hide_banner',
+            '-loglevel',
+            'error',
+            '-y',
+            '-ss',
+            '00:00:01',
+            '-i',
+            fullPath,
+            '-frames:v',
+            '1',
+            '-vf',
+            'scale=480:-1',
+            '-q:v',
+            '5',
+            thumbPath,
+          ],
+          { stdio: 'ignore' },
+        );
+        p.on('exit', () => resolve());
+      });
+    }
+  }
+
+  public enforceRetention(): void {
+    const settings = loadSettings();
+    const maxBytes = settings.maxStorageGb * 1024 * 1024 * 1024;
+    const cutoffMs = Date.now() - settings.retentionDays * 24 * 60 * 60 * 1000;
+
+    if (!fs.existsSync(RECORDINGS_DIR)) return;
+    const entries = fs
+      .readdirSync(RECORDINGS_DIR)
+      .filter((f) => f.endsWith('.mp4'))
+      .map((f) => {
+        const p = path.join(RECORDINGS_DIR, f);
+        const st = fs.statSync(p);
+        return { name: f, path: p, size: st.size, mtimeMs: st.mtimeMs };
+      })
+      .sort((a, b) => a.mtimeMs - b.mtimeMs);
+
+    let total = entries.reduce((sum, e) => sum + e.size, 0);
+    for (const entry of entries) {
+      if (entry.mtimeMs < cutoffMs || total > maxBytes) {
+        try {
+          fs.unlinkSync(entry.path);
+          const thumb = path.join(THUMBS_DIR, entry.name.replace(/\.mp4$/, '.jpg'));
+          if (fs.existsSync(thumb)) fs.unlinkSync(thumb);
+          total -= entry.size;
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  public getStorageStats() {
+    let totalBytes = 0;
+    let videoCount = 0;
+    let snapshotCount = 0;
+
+    if (fs.existsSync(RECORDINGS_DIR)) {
+      for (const f of fs.readdirSync(RECORDINGS_DIR)) {
+        if (!f.endsWith('.mp4')) continue;
+        try {
+          totalBytes += fs.statSync(path.join(RECORDINGS_DIR, f)).size;
+          videoCount++;
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    if (fs.existsSync(SNAPSHOTS_DIR)) {
+      for (const day of fs.readdirSync(SNAPSHOTS_DIR)) {
+        const dayPath = path.join(SNAPSHOTS_DIR, day);
+        if (!fs.statSync(dayPath).isDirectory()) continue;
+        for (const f of fs.readdirSync(dayPath)) {
+          if (!f.endsWith('.jpg')) continue;
+          try {
+            totalBytes += fs.statSync(path.join(dayPath, f)).size;
+            snapshotCount++;
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+
+    const settings = loadSettings();
+    return {
+      totalBytes,
+      maxBytes: settings.maxStorageGb * 1024 * 1024 * 1024,
+      videoCount,
+      snapshotCount,
+    };
+  }
+
+  public loadSummaries(): Record<string, AiSummaryRecord> {
+    try {
+      if (fs.existsSync(SUMMARIES_FILE)) {
+        return JSON.parse(fs.readFileSync(SUMMARIES_FILE, 'utf-8')) as Record<string, AiSummaryRecord>;
+      }
+    } catch {
+      // ignore
+    }
+    return {};
+  }
+
+  public saveSummary(record: AiSummaryRecord): void {
+    const all = this.loadSummaries();
+    all[record.id] = record;
+    fs.writeFileSync(SUMMARIES_FILE, JSON.stringify(all, null, 2), 'utf-8');
+  }
+
+  public listTimeline(limit = 200): TimelineItem[] {
+    const summaries = this.loadSummaries();
+    const settings = loadSettings();
+    const items: TimelineItem[] = [];
+    const now = Date.now();
+
+    // Videos
+    if (fs.existsSync(RECORDINGS_DIR)) {
+      for (const f of fs.readdirSync(RECORDINGS_DIR)) {
+        if (!f.endsWith('.mp4')) continue;
+        const fullPath = path.join(RECORDINGS_DIR, f);
+        const st = fs.statSync(fullPath);
+        // Skip actively-written file if too small or modified in last 2s
+        if (st.size < 10_000 || now - st.mtimeMs < 2000) continue;
+
+        const m = /^(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})\.mp4$/.exec(f);
+        const date = m ? m[1] : st.mtime.toISOString().slice(0, 10);
+        const timestamp = m
+          ? new Date(`${m[1]}T${m[2]}:${m[3]}:${m[4]}`).toISOString()
+          : st.mtime.toISOString();
+
+        const id = `vid__${f}`;
+        const thumbName = f.replace(/\.mp4$/, '.jpg');
+        const hasThumb = fs.existsSync(path.join(THUMBS_DIR, thumbName));
+
+        items.push({
+          id,
+          type: 'video',
+          date,
+          timestamp,
+          filename: f,
+          sizeBytes: st.size,
+          durationSeconds: settings.segmentSeconds,
+          mediaUrl: `/api/media/video/${encodeURIComponent(f)}`,
+          thumbUrl: hasThumb ? `/api/media/thumb/${encodeURIComponent(thumbName)}` : '/api/snapshot',
+          aiSummary: summaries[id],
+        });
+      }
+    }
+
+    // Snapshots
+    if (fs.existsSync(SNAPSHOTS_DIR)) {
+      for (const day of fs.readdirSync(SNAPSHOTS_DIR)) {
+        const dayPath = path.join(SNAPSHOTS_DIR, day);
+        if (!fs.statSync(dayPath).isDirectory()) continue;
+        for (const f of fs.readdirSync(dayPath)) {
+          if (!f.endsWith('.jpg')) continue;
+          const fullPath = path.join(dayPath, f);
+          const st = fs.statSync(fullPath);
+          const id = `snap__${day}__${f}`;
+          items.push({
+            id,
+            type: 'snapshot',
+            date: day,
+            timestamp: st.mtime.toISOString(),
+            filename: f,
+            sizeBytes: st.size,
+            mediaUrl: `/api/media/snapshot/${encodeURIComponent(day)}/${encodeURIComponent(f)}`,
+            thumbUrl: `/api/media/snapshot/${encodeURIComponent(day)}/${encodeURIComponent(f)}`,
+            aiSummary: summaries[id],
+          });
+        }
+      }
+    }
+
+    items.sort((a, b) => (a.timestamp < b.timestamp ? 1 : -1));
+    return items.slice(0, limit);
+  }
+
+  public resolveItemFilePath(id: string): { type: 'video' | 'snapshot'; filePath: string } | null {
+    if (id.startsWith('vid__')) {
+      const filename = path.basename(id.slice(5));
+      const p = path.join(RECORDINGS_DIR, filename);
+      return fs.existsSync(p) ? { type: 'video', filePath: p } : null;
+    }
+    if (id.startsWith('snap__')) {
+      const parts = id.split('__');
+      if (parts.length !== 3) return null;
+      const day = path.basename(parts[1]);
+      const filename = path.basename(parts[2]);
+      const p = path.join(SNAPSHOTS_DIR, day, filename);
+      return fs.existsSync(p) ? { type: 'snapshot', filePath: p } : null;
+    }
+    return null;
+  }
+
+  public deleteItem(id: string): boolean {
+    const resolved = this.resolveItemFilePath(id);
+    if (!resolved) return false;
+    try {
+      fs.unlinkSync(resolved.filePath);
+      if (resolved.type === 'video') {
+        const thumb = path.join(THUMBS_DIR, path.basename(resolved.filePath).replace(/\.mp4$/, '.jpg'));
+        if (fs.existsSync(thumb)) fs.unlinkSync(thumb);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+export const storageRecorder = new StorageRecorder();
