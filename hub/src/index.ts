@@ -471,14 +471,18 @@ app.get('/api/storage/destinations', (_req, res) => {
 app.post('/api/talk/audio', async (req, res) => {
   try {
     const audioBase64 = String(req.body?.audioBase64 || '');
-    const ext = String(req.body?.ext || 'm4a');
+    const ext = String(req.body?.ext || 'wav');
     const cameraId = req.body?.cameraId ? String(req.body.cameraId) : undefined;
     if (!audioBase64) return res.status(400).json({ ok: false, error: 'Áudio vazio.' });
     const raw = Buffer.from(audioBase64, 'base64');
+    console.log(`[talk/audio] received ext=${ext} rawBytes=${raw.length}`);
     const pcma = await convertAudioToPcma8k(raw, ext);
+    console.log(`[talk/audio] converted pcmaBytes=${pcma.length}, streaming to camera...`);
     await playPcmaOnCamera(pcma, cameraId);
+    console.log(`[talk/audio] done`);
     res.json({ ok: true, bytesSent: pcma.length });
   } catch (err) {
+    console.error('[talk/audio] error:', err);
     res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
   }
 });

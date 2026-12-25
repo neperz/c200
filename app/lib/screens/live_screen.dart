@@ -50,30 +50,38 @@ class _LiveScreenState extends State<LiveScreen> {
 
   Future<void> _startVoiceTalk() async {
     if (_sendingVoice || _isRecordingVoice) return;
-    final hasPerm = await _recorder.hasPermission();
-    if (!hasPerm) {
+    try {
+      final hasPerm = await _recorder.hasPermission();
+      if (!hasPerm) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Permita o acesso ao microfone em Ajustes do celular.')),
+          );
+        }
+        return;
+      }
+      HapticFeedback.heavyImpact();
+      String outPath = '';
+      if (!kIsWeb) {
+        final dir = await getTemporaryDirectory();
+        outPath = '${dir.path}/c200_talk_${DateTime.now().millisecondsSinceEpoch}.wav';
+      }
+      await _recorder.start(
+        RecordConfig(
+          encoder: kIsWeb ? AudioEncoder.opus : AudioEncoder.wav,
+          sampleRate: kIsWeb ? 16000 : 16000,
+          numChannels: 1,
+        ),
+        path: outPath,
+      );
+      if (mounted) setState(() => _isRecordingVoice = true);
+    } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Permita o acesso ao microfone para falar com a câmera.')),
+          SnackBar(content: Text('Microfone: $e')),
         );
       }
-      return;
     }
-    HapticFeedback.heavyImpact();
-    String outPath = '';
-    if (!kIsWeb) {
-      final dir = await getTemporaryDirectory();
-      outPath = '${dir.path}/c200_talk_${DateTime.now().millisecondsSinceEpoch}.m4a';
-    }
-    await _recorder.start(
-      RecordConfig(
-        encoder: kIsWeb ? AudioEncoder.opus : AudioEncoder.aacLc,
-        sampleRate: 16000,
-        numChannels: 1,
-      ),
-      path: outPath,
-    );
-    if (mounted) setState(() => _isRecordingVoice = true);
   }
 
   Future<void> _stopAndSendVoiceTalk() async {
@@ -85,7 +93,9 @@ class _LiveScreenState extends State<LiveScreen> {
     });
     try {
       final path = await _recorder.stop();
-      if (path == null || path.isEmpty) return;
+      if (path == null || path.isEmpty) {
+        throw Exception('Nenhum áudio gravado pelo microfone.');
+      }
       Uint8List bytes;
       if (kIsWeb) {
         final resp = await http.get(Uri.parse(path));
@@ -93,8 +103,10 @@ class _LiveScreenState extends State<LiveScreen> {
       } else {
         bytes = await XFile(path).readAsBytes();
       }
-      if (bytes.length < 200) return;
-      await widget.api.sendTalkAudio(bytes, ext: kIsWeb ? 'webm' : 'm4a');
+      if (bytes.length < 200) {
+        throw Exception('Áudio muito curto (${bytes.length} bytes).');
+      }
+      await widget.api.sendTalkAudio(bytes, ext: kIsWeb ? 'webm' : 'wav');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('🔊 Áudio reproduzido no alto-falante da câmera!')),
