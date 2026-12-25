@@ -12,10 +12,12 @@ class HubApi extends ChangeNotifier {
   static const _remoteUrlKey = 'c200_remote_hub_url';
   static const _hubTokenKey = 'c200_hub_token';
   static const _demoPrefKey = 'c200_force_demo';
+  static const _bakedRemoteUrl = String.fromEnvironment('C200_REMOTE_URL', defaultValue: '');
+  static const _bakedToken = String.fromEnvironment('C200_HUB_TOKEN', defaultValue: '');
 
   String _hubUrl = _defaultHubUrl();
-  String _remoteHubUrl = '';
-  String _hubToken = '';
+  String _remoteHubUrl = _bakedRemoteUrl;
+  String _hubToken = _bakedToken;
   String? _detectedTunnelUrl;
   bool _forceDemo = false;
   HubStatus _status = HubStatus.demo();
@@ -112,8 +114,10 @@ class HubApi extends ChangeNotifier {
     if (savedUrl != null && savedUrl.trim().isNotEmpty) {
       _hubUrl = savedUrl.trim();
     }
-    _remoteHubUrl = prefs.getString(_remoteUrlKey)?.trim() ?? '';
-    _hubToken = prefs.getString(_hubTokenKey)?.trim() ?? '';
+    final savedRemote = prefs.getString(_remoteUrlKey)?.trim() ?? '';
+    _remoteHubUrl = savedRemote.isNotEmpty ? savedRemote : _bakedRemoteUrl;
+    final savedToken = prefs.getString(_hubTokenKey)?.trim() ?? '';
+    _hubToken = savedToken.isNotEmpty ? savedToken : _bakedToken;
     _forceDemo = prefs.getBool(_demoPrefKey) ?? false;
     await refreshAll();
   }

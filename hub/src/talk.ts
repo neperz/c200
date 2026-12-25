@@ -75,6 +75,92 @@ export async function synthesizePortugueseTts(text: string): Promise<Buffer> {
   }
 }
 
+// Minimal MPEG-TS muxer for Tapo StreamTypePCMATapo (0x90) matching go2rtc/pkg/mpegts
+function crc32Mpeg(data: Buffer): number {
+  let crc = 0xffffffff;
+  for (const byte of data) {
+    crc ^= byte << 24;
+    for (let i = 0; i < 8; i++) {
+      crc = (crc & 0x80000000) !== 0 ? ((crc << 1) ^ 0x04c11db7) >>> 0 : (crc << 1) >>> 0;
+    }
+  }
+  return crc >>> 0;
+}
+
+function buildTsPacket(pid: number, payloadUnitStart: boolean, cc: number, payload: Buffer): Buffer {
+  const pkt = Buffer.alloc(188, 0xff);
+  pkt[0] = 0x47;
+  pkt[1] = (payloadUnitStart ? 0x40 : 0x00) | ((pid >> 8) & 0x1f);
+  pkt[2] = pid & 0xff;
+  const maxData = 184;
+  if (payload.length >= maxData) {
+    pkt[3] = 0x10 | (cc & 0x0f);
+    payload.copy(pkt, 4, 0, maxData);
+  } else {
+    const padLen = maxData - payload.length;
+    if (padLen === 1) {
+      pkt[3] = 0x30 | (cc & 0x0f);
+      pkt[4] = 0x00;
+      payload.copy(pkt, 5);
+    } else {
+      pkt[3] = 0x30 | (cc & 0x0f);
+      pkt[4] = padLen - 1;
+      pkt[5] = 0x00;
+      payload.copy(pkt, 4 + padLen);
+    }
+  }
+  return pkt;
+}
+
+function buildTapoPatPmt(): Buffer {
+  // PAT (PID 0x0000) -> PMT PID 0x1000
+  const patSec = Buffer.from([
+    0x00, 0xb0, 0x0d, 0x00, 0x01, 0xc1, 0x00, 0x00, 0x00, 0x01, 0xf0, 0x00,
+  ]);
+  const patCrc = Buffer.alloc(4);
+  patCrc.writeUInt32BE(crc32Mpeg(patSec), 0);
+  const patPkt = buildTsPacket(0x0000, true, 0, Buffer.concat([Buffer.from([0x00]), patSec, patCrc]));
+
+  // PMT (PID 0x1000) -> StreamType 0x90 (Tapo PCMA) on PID 0x0100
+  const pmtSec = Buffer.from([
+    0x02, 0xb0, 0x12, 0x00, 0x01, 0xc1, 0x00, 0x00, 0xe1, 0x00, 0xf0, 0x00,
+    0x90, 0xe1, 0x00, 0xf0, 0x00,
+  ]);
+  const pmtCrc = Buffer.alloc(4);
+  pmtCrc.writeUInt32BE(crc32Mpeg(pmtSec), 0);
+  const pmtPkt = buildTsPacket(0x1000, true, 0, Buffer.concat([Buffer.from([0x00]), pmtSec, pmtCrc]));
+
+  return Buffer.concat([patPkt, pmtPkt]);
+}
+
+function buildTapoPesTs(pcmaChunk: Buffer, pts90k: number, ccRef: { cc: number }): Buffer {
+  const pesLen = 3 + 5 + pcmaChunk.length;
+  const pes = Buffer.alloc(14 + pcmaChunk.length);
+  pes[0] = 0x00;
+  pes[1] = 0x00;
+  pes[2] = 0x01;
+  pes[3] = 0xc0; // audio stream ID
+  pes.writeUInt16BE(pesLen, 4);
+  pes[6] = 0x80;
+  pes[7] = 0x80; // PTS present
+  pes[8] = 0x05;
+  const pts = BigInt(pts90k) & 0x1ffffffffn;
+  pes[9] = Number(0x21n | ((pts >> 29n) & 0x0en));
+  pes[10] = Number((pts >> 22n) & 0xffn);
+  pes[11] = Number(0x01n | ((pts >> 14n) & 0xfen));
+  pes[12] = Number((pts >> 7n) & 0xffn);
+  pes[13] = Number(0x01n | ((pts << 1n) & 0xfen));
+  pcmaChunk.copy(pes, 14);
+
+  const packets: Buffer[] = [];
+  for (let off = 0; off < pes.length; off += 184) {
+    const slice = pes.subarray(off, Math.min(off + 184, pes.length));
+    packets.push(buildTsPacket(0x0100, off === 0, ccRef.cc, slice));
+    ccRef.cc = (ccRef.cc + 1) & 0x0f;
+  }
+  return Buffer.concat(packets);
+}
+
 interface DigestChallenge {
   realm: string;
   nonce: string;
@@ -87,10 +173,13 @@ function parseChallenge(header: string): DigestChallenge | null {
   const realm = /realm="([^"]+)"/.exec(header)?.[1];
   const nonce = /nonce="([^"]+)"/.exec(header)?.[1];
   if (!realm || !nonce) return null;
-  const opaque = /opaque="([^"]+)"/.exec(header)?.[1];
-  const qop = /qop="([^"]+)"/.exec(header)?.[1];
-  const encryptType = /encrypt_type="([^"]+)"/.exec(header)?.[1];
-  return { realm, nonce, opaque, qop, encryptType };
+  return {
+    realm,
+    nonce,
+    opaque: /opaque="([^"]+)"/.exec(header)?.[1],
+    qop: /qop="([^"]+)"/.exec(header)?.[1],
+    encryptType: /encrypt_type="([^"]+)"/.exec(header)?.[1],
+  };
 }
 
 async function fetchChallenge(ip: string, port = 8800): Promise<DigestChallenge> {
@@ -100,7 +189,7 @@ async function fetchChallenge(ip: string, port = 8800): Promise<DigestChallenge>
         `POST /stream HTTP/1.1\r\nHost: ${ip}:${port}\r\nContent-Type: multipart/mixed; boundary=${BOUNDARY}\r\nContent-Length: 0\r\n\r\n`,
       );
     });
-    sock.setTimeout(5000);
+    sock.setTimeout(6000);
     let data = '';
     sock.on('data', (chunk) => {
       data += chunk.toString('latin1');
@@ -113,161 +202,143 @@ async function fetchChallenge(ip: string, port = 8800): Promise<DigestChallenge>
     });
     sock.on('timeout', () => {
       sock.destroy();
-      reject(new Error('Timeout conectando ao alto-falante da câmera (porta 8800).'));
+      reject(
+        new Error(
+          'Timeout na porta 8800 (a Tapo C200 pode estar com bloqueio temporário por tentativas 401 — aguarde ~5 min ou reinicie a câmera no app Tapo).',
+        ),
+      );
     });
     sock.on('error', (err) => reject(err));
   });
 }
 
-function buildDigestHeader(
-  challenge: DigestChallenge,
-  username: string,
-  hashedPassword: string,
-): string {
-  const cnonce = crypto.randomBytes(6).toString('hex');
+function buildDigestHeader(challenge: DigestChallenge, username: string, hashedPassword: string): string {
+  const cnonce = crypto.randomBytes(16).toString('hex');
   const nc = '00000001';
   const uri = '/stream';
+  const qop = challenge.qop || 'auth';
   const ha1 = md5(`${username}:${challenge.realm}:${hashedPassword}`);
   const ha2 = md5(`POST:${uri}`);
-  const response = challenge.qop
-    ? md5(`${ha1}:${challenge.nonce}:${nc}:${cnonce}:auth:${ha2}`)
-    : md5(`${ha1}:${challenge.nonce}:${ha2}`);
+  const response = md5(`${ha1}:${challenge.nonce}:${nc}:${cnonce}:${qop}:${ha2}`);
 
   const parts = [
     `username="${username}"`,
     `realm="${challenge.realm}"`,
     `nonce="${challenge.nonce}"`,
     `uri="${uri}"`,
+    `qop=${qop}`,
+    `nc=${nc}`,
+    `cnonce="${cnonce}"`,
     `response="${response}"`,
   ];
-  if (challenge.qop) parts.push(`qop=auth`, `nc=${nc}`, `cnonce="${cnonce}"`);
   if (challenge.opaque) parts.push(`opaque="${challenge.opaque}"`);
   return `Digest ${parts.join(', ')}`;
-}
-
-async function tryStreamPcma(
-  ip: string,
-  port: number,
-  challenge: DigestChallenge,
-  username: string,
-  hashedPassword: string,
-  pcma: Buffer,
-): Promise<{ ok: boolean; statusLine: string }> {
-  return new Promise((resolve, reject) => {
-    const auth = buildDigestHeader(challenge, username, hashedPassword);
-    const sock = net.createConnection({ host: ip, port }, () => {
-      const initPayload = JSON.stringify({
-        type: 'request',
-        seq: 1,
-        params: {
-          talk: { mode: 'half_duplex' },
-          method: 'get',
-        },
-      });
-      const initPart =
-        `--${BOUNDARY}\r\n` +
-        `Content-Type: application/json\r\n` +
-        `Content-Length: ${Buffer.byteLength(initPayload)}\r\n\r\n` +
-        `${initPayload}\r\n`;
-
-      const headers =
-        `POST /stream HTTP/1.1\r\n` +
-        `Host: ${ip}:${port}\r\n` +
-        `Authorization: ${auth}\r\n` +
-        `Content-Type: multipart/mixed; boundary=${BOUNDARY}\r\n` +
-        `Connection: keep-alive\r\n\r\n`;
-
-      sock.write(headers + initPart);
-    });
-
-    sock.setTimeout(15000);
-    let headBuf = '';
-    let resolved = false;
-    let streaming = false;
-
-    const finish = (ok: boolean, statusLine: string) => {
-      if (resolved) return;
-      resolved = true;
-      sock.destroy();
-      resolve({ ok, statusLine });
-    };
-
-    sock.on('data', async (chunk) => {
-      if (streaming) return;
-      headBuf += chunk.toString('latin1');
-      if (!headBuf.includes('\r\n\r\n')) return;
-      const statusLine = headBuf.split('\r\n')[0] || '';
-      if (!statusLine.includes('200')) {
-        finish(false, statusLine);
-        return;
-      }
-
-      streaming = true;
-      const sessionMatch = /"session_id"\s*:\s*"([^"]+)"/.exec(headBuf);
-      const sessionId = sessionMatch?.[1] ?? '1';
-
-      // Stream 320-byte PCMA chunks (40ms each at 8000 Hz)
-      const chunkSize = 320;
-      for (let offset = 0; offset < pcma.length; offset += chunkSize) {
-        if (sock.destroyed) break;
-        const slice = pcma.subarray(offset, Math.min(offset + chunkSize, pcma.length));
-        const partHead =
-          `--${BOUNDARY}\r\n` +
-          `Content-Type: audio/G711\r\n` +
-          `X-Session-Id: ${sessionId}\r\n` +
-          `X-If-Encrypt: 0\r\n` +
-          `Content-Length: ${slice.length}\r\n\r\n`;
-        sock.write(partHead);
-        sock.write(slice);
-        sock.write('\r\n');
-        await new Promise((r) => setTimeout(r, 38));
-      }
-
-      // Give speaker a brief tail to flush final buffer
-      await new Promise((r) => setTimeout(r, 250));
-      finish(true, statusLine);
-    });
-
-    sock.on('timeout', () => finish(false, 'TIMEOUT'));
-    sock.on('error', (err) => {
-      if (!resolved) {
-        resolved = true;
-        reject(err);
-      }
-    });
-  });
 }
 
 export async function playPcmaOnCamera(pcma: Buffer, cameraId?: string): Promise<void> {
   const settings = loadSettings();
   const cam = getCameraById(cameraId, settings);
-  const cloudPass = settings.tapoCloudPass?.trim();
-  const localCreds = resolveCameraCredentials(settings, cam);
-
-  const candidates: Array<{ user: string; hash: string }> = [];
-  if (cloudPass) {
-    // Tapo Streamd encrypt_type=3 uses SHA256 uppercase (newer firmware) or MD5 uppercase (older firmware)
-    candidates.push({ user: 'admin', hash: sha256(cloudPass).toUpperCase() });
-    candidates.push({ user: 'admin', hash: md5(cloudPass).toUpperCase() });
-    candidates.push({ user: 'admin', hash: cloudPass });
-  }
-  if (localCreds.user && localCreds.pass) {
-    candidates.push({ user: 'admin', hash: sha256(localCreds.pass).toUpperCase() });
-    candidates.push({ user: 'admin', hash: md5(localCreds.pass).toUpperCase() });
-    candidates.push({ user: localCreds.user, hash: localCreds.pass });
+  const cloudPass = settings.tapoCloudPass?.trim() || resolveCameraCredentials(settings, cam).pass;
+  if (!cloudPass) {
+    throw new Error('Configure a senha da conta TP-Link/Tapo em Ajustes → Passo 2.');
   }
 
-  let lastStatus = 'Sem credenciais';
-  for (const cand of candidates) {
-    const challenge = await fetchChallenge(cam.ip, 8800);
-    const res = await tryStreamPcma(cam.ip, 8800, challenge, cand.user, cand.hash, pcma);
-    if (res.ok) return;
-    lastStatus = res.statusLine;
-  }
+  const challenge = await fetchChallenge(cam.ip, 8800);
+  // Single exact attempt matching go2rtc encrypt_type="3" -> SHA256 uppercase, else MD5 uppercase
+  const hashedPass =
+    challenge.encryptType === '3'
+      ? sha256(cloudPass).toUpperCase()
+      : md5(cloudPass).toUpperCase();
 
-  throw new Error(
-    cloudPass
-      ? `A câmera recusou a autenticação do alto-falante (${lastStatus}). Verifique a senha da conta TP-Link/Tapo em Ajustes.`
-      : 'Configure a "Senha da conta Tapo (alto-falante)" em Ajustes → Passo 2 (a mesma senha usada para entrar no app Tapo) para liberar o alto-falante da C200.',
-  );
+  const auth = buildDigestHeader(challenge, 'admin', hashedPass);
+
+  await new Promise<void>((resolve, reject) => {
+    const sock = net.createConnection({ host: cam.ip, port: 8800 }, () => {
+      sock.write(
+        `POST /stream HTTP/1.1\r\n` +
+          `Host: ${cam.ip}:8800\r\n` +
+          `Authorization: ${auth}\r\n` +
+          `Content-Type: multipart/mixed; boundary=${BOUNDARY}\r\n\r\n`,
+      );
+    });
+
+    sock.setTimeout(12000);
+    let phase: 'http' | 'session' | 'streaming' = 'http';
+    let buf = '';
+    let done = false;
+
+    const fail = (msg: string) => {
+      if (done) return;
+      done = true;
+      sock.destroy();
+      reject(new Error(msg));
+    };
+
+    sock.on('data', async (chunk) => {
+      if (phase === 'streaming') return;
+      buf += chunk.toString('latin1');
+
+      if (phase === 'http') {
+        if (!buf.includes('\r\n\r\n')) return;
+        const statusLine = buf.split('\r\n')[0] || '';
+        if (!statusLine.includes('200')) {
+          fail(`Câmera recusou autenticação do alto-falante (${statusLine}). Verifique a senha da conta Tapo.`);
+          return;
+        }
+        phase = 'session';
+        buf = buf.slice(buf.indexOf('\r\n\r\n') + 4);
+
+        const reqBody = '{"params":{"talk":{"mode":"aec"},"method":"get"},"seq":3,"type":"request"}';
+        const part =
+          `--${BOUNDARY}\r\n` +
+          `Content-Type: application/json\r\n` +
+          `Content-Length: ${Buffer.byteLength(reqBody)}\r\n\r\n` +
+          `${reqBody}\r\n`;
+        sock.write(part);
+      }
+
+      if (phase === 'session') {
+        const m = /"session_id"\s*:\s*"([^"]+)"/.exec(buf);
+        if (!m) return;
+        phase = 'streaming';
+        const sessionId = m[1];
+
+        const writePart = (tsData: Buffer) => {
+          const head =
+            `--${BOUNDARY}\r\n` +
+            `Content-Type: audio/mp2t\r\n` +
+            `X-If-Encrypt: 0\r\n` +
+            `X-Session-Id: ${sessionId}\r\n` +
+            `Content-Length: ${tsData.length}\r\n\r\n`;
+          sock.write(head);
+          sock.write(tsData);
+        };
+
+        // 1. PAT + PMT header
+        writePart(buildTapoPatPmt());
+
+        // 2. Audio chunks (320 bytes = 40ms @ 8000 Hz -> 3600 ticks @ 90kHz)
+        const ccRef = { cc: 0 };
+        let pts = 0;
+        const chunkSize = 320;
+        for (let off = 0; off < pcma.length; off += chunkSize) {
+          if (sock.destroyed) break;
+          const slice = pcma.subarray(off, Math.min(off + chunkSize, pcma.length));
+          writePart(buildTapoPesTs(slice, pts, ccRef));
+          pts += Math.round((slice.length * 90000) / 8000);
+          await new Promise((r) => setTimeout(r, 38));
+        }
+
+        await new Promise((r) => setTimeout(r, 300));
+        if (!done) {
+          done = true;
+          sock.destroy();
+          resolve();
+        }
+      }
+    });
+
+    sock.on('timeout', () => fail('Timeout aguardando resposta da porta 8800 da câmera.'));
+    sock.on('error', (err) => fail(err.message));
+  });
 }
