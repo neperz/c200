@@ -29,7 +29,13 @@ import { liveStreamHub } from './stream.js';
 import { storageRecorder } from './recorder.js';
 import { summarizeTimelineItem } from './ai.js';
 import { buildWhatsAppLink, sendEmailShare } from './share.js';
-import { convertAudioToPcma8k, playPcmaOnCamera, synthesizePortugueseTts } from './talk.js';
+import {
+  convertAudioToPcma8k,
+  playPcmaOnCamera,
+  stopActiveAudio,
+  synthesizePortugueseTts,
+  triggerCameraSiren,
+} from './talk.js';
 
 const PORT = Number(process.env.PORT || 8787);
 const app = express();
@@ -121,6 +127,14 @@ app.get('/api/status', async (_req, res) => {
     ai: {
       provider: settings.hasGeminiKey ? 'gemini' : 'demo',
       model: settings.geminiModel,
+    },
+    audio: {
+      speakerVolume: settings.speakerVolume,
+    },
+    alarm: {
+      armed: settings.alarmArmed,
+      autoSiren: settings.alarmAutoSiren,
+      lastAlarmAt: storage.lastAlarmAt,
     },
   });
 });
@@ -482,6 +496,36 @@ app.post('/api/talk/tts', async (req, res) => {
   }
 });
 
+// Alarm Mode & Siren
+app.post('/api/alarm/arm', (req, res) => {
+  const armed = Boolean(req.body?.armed);
+  const autoSiren = req.body?.autoSiren !== undefined ? Boolean(req.body.autoSiren) : undefined;
+  const patch: Record<string, unknown> = { alarmArmed: armed };
+  if (autoSiren !== undefined) patch.alarmAutoSiren = autoSiren;
+  const next = saveSettings(patch);
+  if (armed && !next.recordingEnabled) {
+    saveSettings({ recordingEnabled: true });
+    storageRecorder.start();
+  }
+  res.json({ ok: true, armed: next.alarmArmed, autoSiren: next.alarmAutoSiren });
+});
+
+app.post('/api/alarm/siren', async (req, res) => {
+  try {
+    const cameraId = req.body?.cameraId ? String(req.body.cameraId) : undefined;
+    const durationSeconds = Number(req.body?.durationSeconds || 5);
+    await triggerCameraSiren(cameraId, durationSeconds);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/alarm/siren/stop', (_req, res) => {
+  stopActiveAudio();
+  res.json({ ok: true });
+});
+
 // AI Video Summary
 app.post('/api/ai/summarize', async (req, res) => {
   try {
@@ -536,6 +580,9 @@ app.put('/api/settings', (req, res) => {
     'cameraUser',
     'cameraPass',
     'tapoCloudPass',
+    'speakerVolume',
+    'alarmArmed',
+    'alarmAutoSiren',
     'accessToken',
     'recordingEnabled',
     'recordingMode',

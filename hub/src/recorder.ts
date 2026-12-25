@@ -7,6 +7,8 @@ import {
   loadSettings,
   SUMMARIES_FILE,
 } from './config.js';
+import { triggerCameraSiren } from './talk.js';
+import { sendEmailShare } from './share.js';
 
 export interface AiSummaryRecord {
   id: string;
@@ -38,6 +40,7 @@ class StorageRecorder {
   private motionCooldownTimer: NodeJS.Timeout | null = null;
   private motionMaxTimer: NodeJS.Timeout | null = null;
   private lastMotionAt = 0;
+  private lastAlarmAt = 0;
   private isStopping = false;
   private thumbScanInterval: NodeJS.Timeout | null = null;
   private cleanupInterval: NodeJS.Timeout | null = null;
@@ -50,6 +53,8 @@ class StorageRecorder {
       activelyWriting: this.proc !== null,
       recordingMode: settings.recordingMode,
       motionDetected: Date.now() - this.lastMotionAt < 15000,
+      alarmArmed: settings.alarmArmed,
+      lastAlarmAt: this.lastAlarmAt ? new Date(this.lastAlarmAt).toISOString() : null,
       ...stats,
     };
   }
@@ -176,7 +181,8 @@ class StorageRecorder {
   }
 
   private onMotionDetected() {
-    this.lastMotionAt = Date.now();
+    const now = Date.now();
+    this.lastMotionAt = now;
     if (!this.proc) {
       this.startMotionClip();
     }
@@ -184,6 +190,22 @@ class StorageRecorder {
     this.motionCooldownTimer = setTimeout(() => {
       this.stopMotionClip();
     }, 15000);
+
+    // Alarm Mode: auto-trigger camera siren + optional email alert (60s cooldown)
+    const settings = loadSettings();
+    if (settings.alarmArmed && now - this.lastAlarmAt > 60_000) {
+      this.lastAlarmAt = now;
+      if (settings.alarmAutoSiren) {
+        triggerCameraSiren(undefined, 5).catch(() => {});
+      }
+      if (settings.smtpUser && settings.smtpPass && settings.emailDefaultTo) {
+        sendEmailShare({
+          subject: `🚨 [${settings.cameraName}] ALARME DE MOVIMENTO`,
+          message: `Movimento detectado em ${new Date(now).toLocaleString('pt-BR')} com o Modo Alarme armado!`,
+          attachLiveSnapshot: true,
+        }).catch(() => {});
+      }
+    }
   }
 
   private startMotionClip() {

@@ -16,7 +16,23 @@ function sha256(str: string): string {
   return crypto.createHash('sha256').update(str).digest('hex');
 }
 
-export async function convertAudioToPcma8k(inputBuf: Buffer, ext = 'm4a'): Promise<Buffer> {
+let activeTalkSocket: net.Socket | null = null;
+
+export function stopActiveAudio(): void {
+  if (activeTalkSocket && !activeTalkSocket.destroyed) {
+    activeTalkSocket.destroy();
+  }
+  activeTalkSocket = null;
+}
+
+export async function convertAudioToPcma8k(
+  inputBuf: Buffer,
+  ext = 'm4a',
+  volumePercent?: number,
+): Promise<Buffer> {
+  const settings = loadSettings();
+  const volPct = Math.max(20, Math.min(250, volumePercent ?? settings.speakerVolume ?? 100));
+  const volGain = (volPct / 100).toFixed(2);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'c200-talk-'));
   const inFile = path.join(tmpDir, `in.${ext.replace(/[^a-z0-9]/gi, '') || 'm4a'}`);
   const outFile = path.join(tmpDir, 'out.alaw');
@@ -32,6 +48,8 @@ export async function convertAudioToPcma8k(inputBuf: Buffer, ext = 'm4a'): Promi
           '-y',
           '-i',
           inFile,
+          '-af',
+          `volume=${volGain},alimiter=limit=0.95`,
           '-ar',
           '8000',
           '-ac',
@@ -52,6 +70,54 @@ export async function convertAudioToPcma8k(inputBuf: Buffer, ext = 'm4a'): Promi
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+}
+
+export async function generateSirenPcma(durationSeconds = 5, volumePercent?: number): Promise<Buffer> {
+  const dur = Math.max(2, Math.min(20, durationSeconds));
+  const settings = loadSettings();
+  const volPct = Math.max(20, Math.min(250, volumePercent ?? settings.speakerVolume ?? 150));
+  const volGain = (volPct / 100).toFixed(2);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'c200-siren-'));
+  const outFile = path.join(tmpDir, 'siren.alaw');
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const expr = '0.85*sin(2*PI*(880+440*lt(mod(t,0.7),0.35))*t)';
+      const p = spawn(
+        'ffmpeg',
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-y',
+          '-f',
+          'lavfi',
+          '-i',
+          `aevalsrc=${expr}:s=8000:d=${dur}`,
+          '-af',
+          `volume=${volGain},alimiter=limit=0.95`,
+          '-ac',
+          '1',
+          '-f',
+          'alaw',
+          '-acodec',
+          'pcm_alaw',
+          outFile,
+        ],
+        { stdio: ['ignore', 'ignore', 'pipe'] },
+      );
+      let err = '';
+      p.stderr.on('data', (c: Buffer) => (err += c.toString()));
+      p.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(err.trim() || `ffmpeg ${code}`))));
+    });
+    return fs.readFileSync(outFile);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+export async function triggerCameraSiren(cameraId?: string, durationSeconds = 5): Promise<void> {
+  const pcma = await generateSirenPcma(durationSeconds);
+  await playPcmaOnCamera(pcma, cameraId);
 }
 
 export async function synthesizePortugueseTts(text: string): Promise<Buffer> {
@@ -253,7 +319,9 @@ export async function playPcmaOnCamera(pcma: Buffer, cameraId?: string): Promise
   const auth = buildDigestHeader(challenge, 'admin', hashedPass);
 
   await new Promise<void>((resolve, reject) => {
+    stopActiveAudio();
     const sock = net.createConnection({ host: cam.ip, port: 8800 }, () => {
+      activeTalkSocket = sock;
       sock.write(
         `POST /stream HTTP/1.1\r\n` +
           `Host: ${cam.ip}:8800\r\n` +

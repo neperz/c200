@@ -26,6 +26,9 @@ export interface HubSettings {
   cameraUser?: string;
   cameraPass?: string;
   tapoCloudPass?: string;
+  speakerVolume: number; // 20..250 (%)
+  alarmArmed: boolean;
+  alarmAutoSiren: boolean;
   accessToken: string;
   recordingEnabled: boolean;
   recordingMode: 'motion' | 'continuous';
@@ -66,6 +69,9 @@ const DEFAULT_SETTINGS: HubSettings = {
   streamPath: 'stream2',
   cameras: [],
   keyFilePath: path.join(os.homedir(), 'c200.key'),
+  speakerVolume: 100,
+  alarmArmed: false,
+  alarmAutoSiren: true,
   accessToken: '',
   recordingEnabled: true,
   recordingMode: 'motion',

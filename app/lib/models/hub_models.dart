@@ -179,6 +179,8 @@ class HubStatus {
   final int snapshotCount;
   final String aiProvider;
   final String aiModel;
+  final int speakerVolume;
+  final bool alarmArmed;
 
   const HubStatus({
     required this.online,
@@ -193,6 +195,8 @@ class HubStatus {
     required this.snapshotCount,
     required this.aiProvider,
     required this.aiModel,
+    this.speakerVolume = 100,
+    this.alarmArmed = false,
   });
 
   factory HubStatus.demo() => const HubStatus(
@@ -214,6 +218,8 @@ class HubStatus {
     final cam = j['camera'] as Map<String, dynamic>? ?? const {};
     final storage = j['storage'] as Map<String, dynamic>? ?? const {};
     final ai = j['ai'] as Map<String, dynamic>? ?? const {};
+    final audio = j['audio'] as Map<String, dynamic>? ?? const {};
+    final alarm = j['alarm'] as Map<String, dynamic>? ?? const {};
     return HubStatus(
       online: j['ok'] == true,
       demoMode: false,
@@ -227,6 +233,8 @@ class HubStatus {
       snapshotCount: (storage['snapshotCount'] as num? ?? 0).toInt(),
       aiProvider: (ai['provider'] ?? 'demo').toString(),
       aiModel: (ai['model'] ?? 'gemini-2.5-flash').toString(),
+      speakerVolume: (audio['speakerVolume'] as num? ?? 100).toInt(),
+      alarmArmed: alarm['armed'] == true,
     );
   }
 }

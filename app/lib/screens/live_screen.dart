@@ -34,6 +34,8 @@ class _LiveScreenState extends State<LiveScreen> {
   bool _busyAiNow = false;
   bool _isRecordingVoice = false;
   bool _sendingVoice = false;
+  bool _sirenRunning = false;
+  double? _localVol;
   final AudioRecorder _recorder = AudioRecorder();
   Offset _demoPanTilt = Offset.zero;
   String? _ptzFeedback;
@@ -586,6 +588,14 @@ class _LiveScreenState extends State<LiveScreen> {
                               icon: Icons.sd_storage_rounded,
                               label: 'REC',
                             ),
+                          if (status.alarmArmed) ...[
+                            const SizedBox(width: 6),
+                            _HudPill(
+                              color: AppTheme.coral,
+                              icon: Icons.shield_rounded,
+                              label: t('siren_badge'),
+                            ),
+                          ],
                           const Spacer(),
                           if (_ptzFeedback != null)
                             _HudPill(
@@ -784,6 +794,136 @@ class _LiveScreenState extends State<LiveScreen> {
                           side: BorderSide(color: AppTheme.borderSubtle(context)),
                           onPressed: _sendingVoice ? null : () => _speakTts(phrase),
                         ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  // Speaker Volume Slider (20% - 250%)
+                  Row(
+                    children: [
+                      const Icon(Icons.volume_down_rounded, size: 18, color: AppTheme.cyan),
+                      const SizedBox(width: 6),
+                      Text(
+                        '${t('speaker_volume')}: ${(_localVol ?? status.speakerVolume.toDouble()).round()}%',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.mutedText(context),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    value: (_localVol ?? status.speakerVolume.toDouble()).clamp(20, 250),
+                    min: 20,
+                    max: 250,
+                    divisions: 23,
+                    activeColor: AppTheme.cyan,
+                    onChanged: (v) => setState(() => _localVol = v),
+                    onChangeEnd: (v) async {
+                      await widget.api.setSpeakerVolume(v.round());
+                      if (mounted) setState(() => _localVol = null);
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
+          // Alarm Mode & Siren Card
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.shield_rounded,
+                        color: status.alarmArmed ? AppTheme.coral : AppTheme.amber,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              t('alarm_title'),
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                            ),
+                            Text(
+                              t('alarm_sub'),
+                              style: TextStyle(fontSize: 11.5, color: AppTheme.mutedText(context)),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Switch(
+                        value: status.alarmArmed,
+                        activeThumbColor: AppTheme.coral,
+                        onChanged: (v) {
+                          HapticFeedback.mediumImpact();
+                          widget.api.setAlarmArmed(v);
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppTheme.coral,
+                            foregroundColor: Colors.white,
+                          ),
+                          onPressed: _sirenRunning
+                              ? null
+                              : () async {
+                                  final messenger = ScaffoldMessenger.of(context);
+                                  HapticFeedback.heavyImpact();
+                                  setState(() => _sirenRunning = true);
+                                  try {
+                                    await widget.api.triggerSiren(durationSeconds: 5);
+                                    if (mounted) {
+                                      messenger.showSnackBar(
+                                        const SnackBar(content: Text('🚨 Sirene acionada na câmera!')),
+                                      );
+                                    }
+                                  } catch (e) {
+                                    if (mounted) {
+                                      messenger.showSnackBar(
+                                        SnackBar(content: Text('$e'.replaceFirst('Exception: ', ''))),
+                                      );
+                                    }
+                                  } finally {
+                                    if (mounted) setState(() => _sirenRunning = false);
+                                  }
+                                },
+                          icon: _sirenRunning
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                )
+                              : const Icon(Icons.campaign_rounded),
+                          label: Text(t('siren_trigger')),
+                        ),
+                      ),
+                      if (_sirenRunning) ...[
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            await widget.api.stopSiren();
+                            if (mounted) setState(() => _sirenRunning = false);
+                          },
+                          icon: const Icon(Icons.stop_rounded, color: AppTheme.coral),
+                          label: Text(t('siren_stop')),
+                        ),
+                      ],
                     ],
                   ),
                 ],

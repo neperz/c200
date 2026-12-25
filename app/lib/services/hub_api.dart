@@ -732,6 +732,85 @@ class HubApi extends ChangeNotifier {
     }
   }
 
+  Future<void> setSpeakerVolume(int volumePercent) async {
+    final clamped = volumePercent.clamp(20, 250);
+    _status = HubStatus(
+      online: _status.online,
+      demoMode: _status.demoMode,
+      cameraName: _status.cameraName,
+      cameraIp: _status.cameraIp,
+      lanIp: _status.lanIp,
+      recording: _status.recording,
+      totalBytes: _status.totalBytes,
+      maxBytes: _status.maxBytes,
+      videoCount: _status.videoCount,
+      snapshotCount: _status.snapshotCount,
+      aiProvider: _status.aiProvider,
+      aiModel: _status.aiModel,
+      speakerVolume: clamped,
+      alarmArmed: _status.alarmArmed,
+    );
+    notifyListeners();
+    if (!isDemoMode) {
+      await saveSettings({'speakerVolume': clamped});
+    }
+  }
+
+  Future<void> setAlarmArmed(bool armed) async {
+    _status = HubStatus(
+      online: _status.online,
+      demoMode: _status.demoMode,
+      cameraName: _status.cameraName,
+      cameraIp: _status.cameraIp,
+      lanIp: _status.lanIp,
+      recording: armed ? true : _status.recording,
+      totalBytes: _status.totalBytes,
+      maxBytes: _status.maxBytes,
+      videoCount: _status.videoCount,
+      snapshotCount: _status.snapshotCount,
+      aiProvider: _status.aiProvider,
+      aiModel: _status.aiModel,
+      speakerVolume: _status.speakerVolume,
+      alarmArmed: armed,
+    );
+    notifyListeners();
+    if (!isDemoMode) {
+      await http
+          .post(
+            Uri.parse(resolveUrl('/api/alarm/arm')),
+            headers: _authHeaders(json: true),
+            body: jsonEncode({'armed': armed}),
+          )
+          .timeout(const Duration(seconds: 6));
+      await fetchStatus();
+    }
+  }
+
+  Future<void> triggerSiren({int durationSeconds = 5}) async {
+    if (isDemoMode) {
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      return;
+    }
+    final resp = await http
+        .post(
+          Uri.parse(resolveUrl('/api/alarm/siren')),
+          headers: _authHeaders(json: true),
+          body: jsonEncode({'cameraId': _activeCameraId, 'durationSeconds': durationSeconds}),
+        )
+        .timeout(const Duration(seconds: 25));
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    if (resp.statusCode != 200 || data['ok'] != true) {
+      throw Exception(data['error'] ?? 'Falha ao disparar sirene.');
+    }
+  }
+
+  Future<void> stopSiren() async {
+    if (isDemoMode) return;
+    await http
+        .post(Uri.parse(resolveUrl('/api/alarm/siren/stop')), headers: _authHeaders())
+        .timeout(const Duration(seconds: 4));
+  }
+
   Future<void> shareViaWhatsApp({required String text, String? phone}) async {
     final targetPhone = (phone ?? _settings.whatsappDefaultNumber).replaceAll(RegExp(r'\D'), '');
     final encoded = Uri.encodeComponent(text);
