@@ -33,10 +33,20 @@ class HubApi extends ChangeNotifier {
       if (host == 'localhost' || host == '127.0.0.1') {
         return 'http://localhost:8787';
       }
-      return 'http://192.168.15.14:8787';
+      if (Uri.base.port == 8787) {
+        return '${Uri.base.scheme}://${Uri.base.host}:8787';
+      }
+      return 'http://192.168.0.37:8787';
     }
-    return 'http://192.168.15.14:8787';
+    return 'http://192.168.0.37:8787';
   }
+
+  List<String> get _candidateHubUrls => <String>{
+        _hubUrl,
+        'http://192.168.0.37:8787',
+        'http://192.168.15.14:8787',
+        if (kIsWeb) 'http://localhost:8787',
+      }.toList();
 
   String resolveUrl(String path) {
     if (path.startsWith('http://') || path.startsWith('https://')) return path;
@@ -110,18 +120,24 @@ class HubApi extends ChangeNotifier {
       notifyListeners();
       return false;
     }
-    try {
-      final resp = await http
-          .get(Uri.parse(resolveUrl('/api/status')))
-          .timeout(const Duration(seconds: 4));
-      if (resp.statusCode == 200) {
-        final json = jsonDecode(resp.body) as Map<String, dynamic>;
-        _status = HubStatus.fromJson(json);
-        notifyListeners();
-        return true;
+    for (final candidate in _candidateHubUrls) {
+      try {
+        final base = candidate.endsWith('/') ? candidate.substring(0, candidate.length - 1) : candidate;
+        final resp = await http
+            .get(Uri.parse('$base/api/status'))
+            .timeout(const Duration(seconds: 3));
+        if (resp.statusCode == 200) {
+          final json = jsonDecode(resp.body) as Map<String, dynamic>;
+          _hubUrl = base;
+          _status = HubStatus.fromJson(json);
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(_hubUrlKey, _hubUrl);
+          notifyListeners();
+          return true;
+        }
+      } catch (_) {
+        // try next candidate
       }
-    } catch (_) {
-      // Hub unreachable -> fallback to demo mode
     }
     _status = HubStatus.demo();
     notifyListeners();

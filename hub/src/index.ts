@@ -5,6 +5,7 @@ import cors from 'cors';
 import {
   getLanIp,
   getPublicSettings,
+  HUB_ROOT,
   loadSettings,
   RECORDINGS_DIR,
   saveSettings,
@@ -328,6 +329,19 @@ app.put('/api/settings', (req, res) => {
 
   res.json({ ok: true, settings: getPublicSettings() });
 });
+
+// Serve built Web SPA locally (avoids HTTPS mixed-content when using on LAN)
+const WEB_DIR = path.resolve(HUB_ROOT, '..', 'docs');
+if (fs.existsSync(WEB_DIR)) {
+  app.get('/', (_req, res) => {
+    const indexPath = path.join(WEB_DIR, 'index.html');
+    if (!fs.existsSync(indexPath)) return res.status(404).end();
+    const html = fs.readFileSync(indexPath, 'utf-8').replace(/<base href="[^"]*">/, '<base href="/">');
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(html);
+  });
+  app.use(express.static(WEB_DIR, { index: false }));
+}
 
 app.listen(PORT, '0.0.0.0', () => {
   const lanIp = getLanIp();
