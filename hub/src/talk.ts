@@ -77,11 +77,26 @@ export async function generateSirenPcma(durationSeconds = 5, volumePercent?: num
   const settings = loadSettings();
   const volPct = Math.max(20, Math.min(250, volumePercent ?? settings.speakerVolume ?? 150));
   const volGain = (volPct / 100).toFixed(2);
+  const sampleRate = 8000;
+  const totalSamples = Math.floor(sampleRate * dur);
+  const pcm = Buffer.alloc(totalSamples * 2);
+
+  // Clean dual-tone security siren (880 Hz / 1320 Hz alternating every 0.35s)
+  let phase = 0;
+  for (let i = 0; i < totalSamples; i++) {
+    const t = i / sampleRate;
+    const freq = t % 0.7 < 0.35 ? 880 : 1320;
+    phase += (2 * Math.PI * freq) / sampleRate;
+    const sample = Math.round(Math.sin(phase) * 26000);
+    pcm.writeInt16LE(sample, i * 2);
+  }
+
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'c200-siren-'));
+  const inRaw = path.join(tmpDir, 'siren.raw');
   const outFile = path.join(tmpDir, 'siren.alaw');
   try {
+    fs.writeFileSync(inRaw, pcm);
     await new Promise<void>((resolve, reject) => {
-      const expr = '0.85*sin(2*PI*(880+440*lt(mod(t,0.7),0.35))*t)';
       const p = spawn(
         'ffmpeg',
         [
@@ -90,13 +105,15 @@ export async function generateSirenPcma(durationSeconds = 5, volumePercent?: num
           'error',
           '-y',
           '-f',
-          'lavfi',
-          '-i',
-          `aevalsrc=${expr}:s=8000:d=${dur}`,
-          '-af',
-          `volume=${volGain},alimiter=limit=0.95`,
+          's16le',
+          '-ar',
+          '8000',
           '-ac',
           '1',
+          '-i',
+          inRaw,
+          '-af',
+          `volume=${volGain},alimiter=limit=0.95`,
           '-f',
           'alaw',
           '-acodec',
