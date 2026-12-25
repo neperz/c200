@@ -6,6 +6,7 @@ import 'screens/live_screen.dart';
 import 'screens/mosaic_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/timeline_screen.dart';
+import 'screens/tv_screen.dart';
 import 'services/hub_api.dart';
 import 'theme/app_theme.dart';
 
@@ -124,6 +125,17 @@ class _C200VisionAppState extends State<C200VisionApp> {
                     ],
                   ),
                   actions: [
+                    IconButton(
+                      tooltip: t('tv_title'),
+                      onPressed: () {
+                        Navigator.of(ctx).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => TvScreen(api: _api, prefs: _prefs),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.tv_rounded, size: 20),
+                    ),
                     IconButton(
                       tooltip: isDark ? t('theme_light') : t('theme_dark'),
                       onPressed: () => _prefs.toggleThemeQuick(Theme.of(ctx).brightness),

@@ -44,6 +44,7 @@ import {
   soundDetector,
   streamLiveAudioMp3,
 } from './smart.js';
+import { getTvStatus, launchTvApp, openCameraOnTv, pairTv, sendTvKey, wakeTv } from './tv.js';
 
 const PORT = Number(process.env.PORT || 8787);
 const app = express();
@@ -596,6 +597,74 @@ app.post('/api/timelapse/generate', async (_req, res) => {
 
 app.get('/api/ai/daily-diary', (_req, res) => {
   res.json({ ok: true, diary: buildDailyDiary() });
+});
+
+// Samsung Tizen Smart TV Control (tv julu)
+app.get('/api/tv/status', async (_req, res) => {
+  const tv = await getTvStatus();
+  res.json({ ok: true, tv });
+});
+
+app.post('/api/tv/pair', async (_req, res) => {
+  try {
+    const result = await pairTv();
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/tv/wake', async (_req, res) => {
+  try {
+    await wakeTv();
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/tv/key', async (req, res) => {
+  try {
+    const key = String(req.body?.key || '');
+    await sendTvKey(key);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/tv/app', async (req, res) => {
+  try {
+    const appId = String(req.body?.appId || '');
+    const url = req.body?.url ? String(req.body.url) : undefined;
+    if (!appId) return res.status(400).json({ ok: false, error: 'appId obrigatório.' });
+    await launchTvApp(appId, url);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/tv/open-camera', async (_req, res) => {
+  try {
+    const url = await openCameraOnTv(PORT);
+    res.json({ ok: true, url });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.put('/api/tv/config', (req, res) => {
+  const s = loadSettings();
+  const prev = s.tv ?? { name: 'tv julu', ip: '192.168.0.4', mac: 'CC:20:AC:FA:C0:40', token: '' };
+  const next = {
+    name: req.body?.name ? String(req.body.name).trim() : prev.name,
+    ip: req.body?.ip ? String(req.body.ip).trim() : prev.ip,
+    mac: req.body?.mac ? String(req.body.mac).trim() : prev.mac,
+    token: req.body?.resetToken ? '' : prev.token,
+  };
+  saveSettings({ tv: next });
+  res.json({ ok: true, tv: { name: next.name, ip: next.ip, mac: next.mac, paired: Boolean(next.token) } });
 });
 
 // AI Video Summary

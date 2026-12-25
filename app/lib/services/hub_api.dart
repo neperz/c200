@@ -915,6 +915,88 @@ class HubApi extends ChangeNotifier {
         .timeout(const Duration(seconds: 4));
   }
 
+  Future<Map<String, dynamic>> fetchTvStatus() async {
+    if (isDemoMode) {
+      return {
+        'online': true,
+        'powerState': 'on',
+        'name': 'tv julu',
+        'model': 'UN58U8000HGXZD',
+        'ip': '192.168.0.4',
+        'mac': 'CC:20:AC:FA:C0:40',
+        'paired': true,
+      };
+    }
+    final resp = await http
+        .get(Uri.parse(resolveUrl('/api/tv/status')), headers: _authHeaders())
+        .timeout(const Duration(seconds: 5));
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    return (data['tv'] as Map<String, dynamic>?) ?? {};
+  }
+
+  Future<void> pairTv() async {
+    if (isDemoMode) return;
+    final resp = await http
+        .post(Uri.parse(resolveUrl('/api/tv/pair')), headers: _authHeaders())
+        .timeout(const Duration(seconds: 28));
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    if (resp.statusCode != 200 || data['ok'] != true) {
+      throw Exception(data['error'] ?? 'Falha ao parear TV.');
+    }
+  }
+
+  Future<void> wakeTv() async {
+    if (isDemoMode) return;
+    final resp = await http
+        .post(Uri.parse(resolveUrl('/api/tv/wake')), headers: _authHeaders())
+        .timeout(const Duration(seconds: 6));
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    if (resp.statusCode != 200 || data['ok'] != true) {
+      throw Exception(data['error'] ?? 'Falha ao enviar Wake-on-LAN.');
+    }
+  }
+
+  Future<void> sendTvKey(String key) async {
+    if (isDemoMode) return;
+    final resp = await http
+        .post(
+          Uri.parse(resolveUrl('/api/tv/key')),
+          headers: _authHeaders(json: true),
+          body: jsonEncode({'key': key}),
+        )
+        .timeout(const Duration(seconds: 18));
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    if (resp.statusCode != 200 || data['ok'] != true) {
+      throw Exception(data['error'] ?? 'Falha ao enviar tecla para TV.');
+    }
+  }
+
+  Future<void> launchTvApp(String appId, {String? url}) async {
+    if (isDemoMode) return;
+    final resp = await http
+        .post(
+          Uri.parse(resolveUrl('/api/tv/app')),
+          headers: _authHeaders(json: true),
+          body: jsonEncode({'appId': appId, 'url': ?url}),
+        )
+        .timeout(const Duration(seconds: 18));
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    if (resp.statusCode != 200 || data['ok'] != true) {
+      throw Exception(data['error'] ?? 'Falha ao abrir app na TV.');
+    }
+  }
+
+  Future<void> openCameraOnTv() async {
+    if (isDemoMode) return;
+    final resp = await http
+        .post(Uri.parse(resolveUrl('/api/tv/open-camera')), headers: _authHeaders())
+        .timeout(const Duration(seconds: 18));
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    if (resp.statusCode != 200 || data['ok'] != true) {
+      throw Exception(data['error'] ?? 'Falha ao abrir câmera na TV.');
+    }
+  }
+
   Future<void> shareViaWhatsApp({required String text, String? phone}) async {
     final targetPhone = (phone ?? _settings.whatsappDefaultNumber).replaceAll(RegExp(r'\D'), '');
     final encoded = Uri.encodeComponent(text);

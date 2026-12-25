@@ -15,6 +15,13 @@ export interface CameraConfig {
   enabled: boolean;
 }
 
+export interface TvConfig {
+  name: string;
+  ip: string;
+  mac: string;
+  token: string;
+}
+
 export interface HubSettings {
   cameraName: string;
   cameraIp: string;
@@ -33,6 +40,7 @@ export interface HubSettings {
   privacyMode: boolean;
   patrolEnabled: boolean;
   soundDetectionEnabled: boolean;
+  tv: TvConfig;
   accessToken: string;
   recordingEnabled: boolean;
   recordingMode: 'motion' | 'continuous';
@@ -80,6 +88,12 @@ const DEFAULT_SETTINGS: HubSettings = {
   privacyMode: false,
   patrolEnabled: false,
   soundDetectionEnabled: false,
+  tv: {
+    name: 'tv julu',
+    ip: '192.168.0.4',
+    mac: 'CC:20:AC:FA:C0:40',
+    token: '',
+  },
   accessToken: '',
   recordingEnabled: true,
   recordingMode: 'motion',
@@ -163,13 +177,14 @@ export function saveSettings(patch: Partial<HubSettings>): HubSettings {
 
 export function getPublicSettings(): Omit<
   HubSettings,
-  'cameraPass' | 'smtpPass' | 'geminiApiKey' | 'tapoCloudPass' | 'accessToken'
+  'cameraPass' | 'smtpPass' | 'geminiApiKey' | 'tapoCloudPass' | 'accessToken' | 'tv'
 > & {
   hasCameraCreds: boolean;
   hasTapoCloudPass: boolean;
   hasGeminiKey: boolean;
   hasSmtpPass: boolean;
   hasAccessToken: boolean;
+  tv: Omit<TvConfig, 'token'> & { paired: boolean };
   lanIp: string;
 } {
   const s = loadSettings();
@@ -180,6 +195,7 @@ export function getPublicSettings(): Omit<
     geminiApiKey: _gk,
     tapoCloudPass: _tp,
     accessToken: _at,
+    tv,
     ...rest
   } = s;
   return {
@@ -189,6 +205,12 @@ export function getPublicSettings(): Omit<
     hasGeminiKey: Boolean(s.geminiApiKey.trim()),
     hasSmtpPass: Boolean(s.smtpPass.trim()),
     hasAccessToken: Boolean(s.accessToken.trim()),
+    tv: {
+      name: tv?.name || 'tv julu',
+      ip: tv?.ip || '192.168.0.4',
+      mac: tv?.mac || 'CC:20:AC:FA:C0:40',
+      paired: Boolean(tv?.token?.trim()),
+    },
     lanIp: getLanIp(),
   };
 }
