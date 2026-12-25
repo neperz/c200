@@ -35,6 +35,8 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Necessário para conectar ao Hub local da câmera Tapo C200 na sua rede Wi-Fi.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Necessário para gravar sua voz e reproduzir no alto-falante da câmera Tapo C200.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

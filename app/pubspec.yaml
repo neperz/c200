@@ -41,6 +41,7 @@ dependencies:
   path_provider: ^2.1.6
   video_player: ^2.11.1
   intl: ^0.20.3
+  record: ^6.2.1
 
 dev_dependencies:
   flutter_test:

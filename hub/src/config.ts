@@ -24,6 +24,7 @@ export interface HubSettings {
   keyFilePath: string;
   cameraUser?: string;
   cameraPass?: string;
+  tapoCloudPass?: string;
   recordingEnabled: boolean;
   recordingMode: 'motion' | 'continuous';
   motionSensitivity: 'low' | 'medium' | 'high';
@@ -135,18 +136,23 @@ export function saveSettings(patch: Partial<HubSettings>): HubSettings {
   return next;
 }
 
-export function getPublicSettings(): Omit<HubSettings, 'cameraPass' | 'smtpPass' | 'geminiApiKey'> & {
+export function getPublicSettings(): Omit<
+  HubSettings,
+  'cameraPass' | 'smtpPass' | 'geminiApiKey' | 'tapoCloudPass'
+> & {
   hasCameraCreds: boolean;
+  hasTapoCloudPass: boolean;
   hasGeminiKey: boolean;
   hasSmtpPass: boolean;
   lanIp: string;
 } {
   const s = loadSettings();
   const creds = resolveCameraCredentials(s);
-  const { cameraPass: _cp, smtpPass: _sp, geminiApiKey: _gk, ...rest } = s;
+  const { cameraPass: _cp, smtpPass: _sp, geminiApiKey: _gk, tapoCloudPass: _tp, ...rest } = s;
   return {
     ...rest,
     hasCameraCreds: Boolean(creds.user && creds.pass),
+    hasTapoCloudPass: Boolean(s.tapoCloudPass?.trim()),
     hasGeminiKey: Boolean(s.geminiApiKey.trim()),
     hasSmtpPass: Boolean(s.smtpPass.trim()),
     lanIp: getLanIp(),

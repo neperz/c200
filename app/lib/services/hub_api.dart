@@ -623,6 +623,49 @@ class HubApi extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> sendTalkAudio(Uint8List audioBytes, {String ext = 'm4a'}) async {
+    if (isDemoMode) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      return;
+    }
+    final resp = await http
+        .post(
+          Uri.parse(resolveUrl('/api/talk/audio')),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'audioBase64': base64Encode(audioBytes),
+            'ext': ext,
+            'cameraId': _activeCameraId,
+          }),
+        )
+        .timeout(const Duration(seconds: 25));
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    if (resp.statusCode != 200 || data['ok'] != true) {
+      throw Exception(data['error'] ?? 'Falha ao enviar áudio para a câmera.');
+    }
+  }
+
+  Future<void> sendTalkTts(String text) async {
+    if (isDemoMode) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      return;
+    }
+    final resp = await http
+        .post(
+          Uri.parse(resolveUrl('/api/talk/tts')),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'text': text,
+            'cameraId': _activeCameraId,
+          }),
+        )
+        .timeout(const Duration(seconds: 25));
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    if (resp.statusCode != 200 || data['ok'] != true) {
+      throw Exception(data['error'] ?? 'Falha ao falar na câmera.');
+    }
+  }
+
   Future<void> shareViaWhatsApp({required String text, String? phone}) async {
     final targetPhone = (phone ?? _settings.whatsappDefaultNumber).replaceAll(RegExp(r'\D'), '');
     final encoded = Uri.encodeComponent(text);

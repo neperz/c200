@@ -1,5 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
+import 'package:share_plus/share_plus.dart';
 import '../services/hub_api.dart';
 import '../theme/app_theme.dart';
 import '../widgets/mjpeg_viewer.dart';
@@ -24,10 +29,145 @@ class _LiveScreenState extends State<LiveScreen> {
   bool _shutterFlash = false;
   bool _busySnapshot = false;
   bool _busyAiNow = false;
+  bool _isRecordingVoice = false;
+  bool _sendingVoice = false;
+  final AudioRecorder _recorder = AudioRecorder();
   Offset _demoPanTilt = Offset.zero;
   String? _ptzFeedback;
   Offset? _dragStart;
   bool _dragTriggered = false;
+
+  @override
+  void dispose() {
+    _recorder.dispose();
+    super.dispose();
+  }
+
+  Future<void> _startVoiceTalk() async {
+    if (_sendingVoice || _isRecordingVoice) return;
+    final hasPerm = await _recorder.hasPermission();
+    if (!hasPerm) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Permita o acesso ao microfone para falar com a câmera.')),
+        );
+      }
+      return;
+    }
+    HapticFeedback.heavyImpact();
+    String outPath = '';
+    if (!kIsWeb) {
+      final dir = await getTemporaryDirectory();
+      outPath = '${dir.path}/c200_talk_${DateTime.now().millisecondsSinceEpoch}.m4a';
+    }
+    await _recorder.start(
+      RecordConfig(
+        encoder: kIsWeb ? AudioEncoder.opus : AudioEncoder.aacLc,
+        sampleRate: 16000,
+        numChannels: 1,
+      ),
+      path: outPath,
+    );
+    if (mounted) setState(() => _isRecordingVoice = true);
+  }
+
+  Future<void> _stopAndSendVoiceTalk() async {
+    if (!_isRecordingVoice) return;
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _isRecordingVoice = false;
+      _sendingVoice = true;
+    });
+    try {
+      final path = await _recorder.stop();
+      if (path == null || path.isEmpty) return;
+      Uint8List bytes;
+      if (kIsWeb) {
+        final resp = await http.get(Uri.parse(path));
+        bytes = resp.bodyBytes;
+      } else {
+        bytes = await XFile(path).readAsBytes();
+      }
+      if (bytes.length < 200) return;
+      await widget.api.sendTalkAudio(bytes, ext: kIsWeb ? 'webm' : 'm4a');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('🔊 Áudio reproduzido no alto-falante da câmera!')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('$e'.replaceFirst('Exception: ', '')),
+            action: SnackBarAction(
+              label: 'Ajustes',
+              textColor: AppTheme.cyan,
+              onPressed: widget.onOpenSettings,
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sendingVoice = false);
+    }
+  }
+
+  Future<void> _speakTts(String text) async {
+    if (_sendingVoice || text.trim().isEmpty) return;
+    HapticFeedback.lightImpact();
+    setState(() => _sendingVoice = true);
+    try {
+      await widget.api.sendTalkTts(text.trim());
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('🔊 Falado na câmera: "$text"')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('$e'.replaceFirst('Exception: ', '')),
+            action: SnackBarAction(
+              label: 'Ajustes',
+              textColor: AppTheme.cyan,
+              onPressed: widget.onOpenSettings,
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sendingVoice = false);
+    }
+  }
+
+  Future<void> _openCustomTtsDialog() async {
+    final ctrl = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: const Text('Falar texto na câmera'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'Digite o que a câmera deve falar...'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Falar 🔊'),
+          ),
+        ],
+      ),
+    );
+    if (text != null && text.isNotEmpty) {
+      await _speakTts(text);
+    }
+  }
 
   Future<void> _move(double pan, double tilt, String label, {int durationMs = 420}) async {
     HapticFeedback.lightImpact();
@@ -547,6 +687,109 @@ class _LiveScreenState extends State<LiveScreen> {
           ),
 
           const SizedBox(height: 14),
+
+          // Talk to Camera (Push-to-Talk + Quick Voice Phrases)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        _isRecordingVoice ? Icons.mic_rounded : Icons.record_voice_over_rounded,
+                        color: _isRecordingVoice ? AppTheme.coral : AppTheme.cyan,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      const Text(
+                        'Falar com a Câmera',
+                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                      ),
+                      const Spacer(),
+                      TextButton.icon(
+                        onPressed: _sendingVoice ? null : _openCustomTtsDialog,
+                        icon: const Icon(Icons.keyboard_voice_rounded, size: 16),
+                        label: const Text('Digitar fala'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  GestureDetector(
+                    onTapDown: (_) => _startVoiceTalk(),
+                    onTapUp: (_) => _stopAndSendVoiceTalk(),
+                    onTapCancel: _stopAndSendVoiceTalk,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 150),
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        color: _isRecordingVoice
+                            ? AppTheme.coral.withValues(alpha: 0.24)
+                            : AppTheme.cyan.withValues(alpha: 0.14),
+                        border: Border.all(
+                          color: _isRecordingVoice ? AppTheme.coral : AppTheme.cyan,
+                          width: 1.5,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          if (_sendingVoice)
+                            const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.cyan),
+                            )
+                          else
+                            Icon(
+                              _isRecordingVoice ? Icons.graphic_eq_rounded : Icons.mic_rounded,
+                              color: _isRecordingVoice ? AppTheme.coral : AppTheme.cyan,
+                            ),
+                          const SizedBox(width: 10),
+                          Text(
+                            _sendingVoice
+                                ? 'Enviando áudio para a câmera...'
+                                : _isRecordingVoice
+                                    ? 'Gravando... Solte para falar na câmera!'
+                                    : 'Segure aqui para falar no alto-falante',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13.5,
+                              color: _isRecordingVoice ? AppTheme.coral : AppTheme.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final phrase in const [
+                        'Olá! Já estou indo.',
+                        'Pode deixar na porta, obrigado!',
+                        'Ei, sai daí!',
+                      ])
+                        ActionChip(
+                          avatar: const Icon(Icons.volume_up_rounded, size: 15, color: AppTheme.mint),
+                          label: Text(phrase, style: const TextStyle(fontSize: 11.5)),
+                          backgroundColor: AppTheme.surfaceHigh,
+                          side: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+                          onPressed: _sendingVoice ? null : () => _speakTts(phrase),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 12),
 
           // Ergonomic PTZ Pad + Presets Card
           Card(

@@ -28,12 +28,13 @@ import { liveStreamHub } from './stream.js';
 import { storageRecorder } from './recorder.js';
 import { summarizeTimelineItem } from './ai.js';
 import { buildWhatsAppLink, sendEmailShare } from './share.js';
+import { convertAudioToPcma8k, playPcmaOnCamera, synthesizePortugueseTts } from './talk.js';
 
 const PORT = Number(process.env.PORT || 8787);
 const app = express();
 
 app.use(cors({ origin: '*' }));
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '15mb' }));
 
 // Health & Status
 app.get('/api/status', async (_req, res) => {
@@ -388,6 +389,35 @@ app.get('/api/storage/destinations', (_req, res) => {
   });
 });
 
+// Two-way audio (Talk to Camera Speaker)
+app.post('/api/talk/audio', async (req, res) => {
+  try {
+    const audioBase64 = String(req.body?.audioBase64 || '');
+    const ext = String(req.body?.ext || 'm4a');
+    const cameraId = req.body?.cameraId ? String(req.body.cameraId) : undefined;
+    if (!audioBase64) return res.status(400).json({ ok: false, error: 'Áudio vazio.' });
+    const raw = Buffer.from(audioBase64, 'base64');
+    const pcma = await convertAudioToPcma8k(raw, ext);
+    await playPcmaOnCamera(pcma, cameraId);
+    res.json({ ok: true, bytesSent: pcma.length });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/talk/tts', async (req, res) => {
+  try {
+    const text = String(req.body?.text || '').trim();
+    const cameraId = req.body?.cameraId ? String(req.body.cameraId) : undefined;
+    if (!text) return res.status(400).json({ ok: false, error: 'Informe o texto para falar.' });
+    const pcma = await synthesizePortugueseTts(text);
+    await playPcmaOnCamera(pcma, cameraId);
+    res.json({ ok: true, bytesSent: pcma.length });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 // AI Video Summary
 app.post('/api/ai/summarize', async (req, res) => {
   try {
@@ -441,6 +471,7 @@ app.put('/api/settings', (req, res) => {
     'keyFilePath',
     'cameraUser',
     'cameraPass',
+    'tapoCloudPass',
     'recordingEnabled',
     'recordingMode',
     'motionSensitivity',

@@ -271,6 +271,7 @@ class HubSettingsModel {
   String smtpUser;
   String emailDefaultTo;
   bool hasCameraCreds;
+  bool hasTapoCloudPass;
   bool hasGeminiKey;
   bool hasSmtpPass;
   String lanIp;
@@ -294,6 +295,7 @@ class HubSettingsModel {
     this.smtpUser = '',
     this.emailDefaultTo = '',
     this.hasCameraCreds = true,
+    this.hasTapoCloudPass = false,
     this.hasGeminiKey = false,
     this.hasSmtpPass = false,
     this.lanIp = '192.168.15.14',
@@ -318,6 +320,7 @@ class HubSettingsModel {
         smtpUser: (j['smtpUser'] ?? '').toString(),
         emailDefaultTo: (j['emailDefaultTo'] ?? '').toString(),
         hasCameraCreds: j['hasCameraCreds'] == true,
+        hasTapoCloudPass: j['hasTapoCloudPass'] == true,
         hasGeminiKey: j['hasGeminiKey'] == true,
         hasSmtpPass: j['hasSmtpPass'] == true,
         lanIp: (j['lanIp'] ?? '192.168.15.14').toString(),

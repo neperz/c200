@@ -16,6 +16,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _hubUrlCtrl;
   late final TextEditingController _camNameCtrl;
   late final TextEditingController _camIpCtrl;
+  late final TextEditingController _tapoCloudPassCtrl;
   late final TextEditingController _geminiKeyCtrl;
   late final TextEditingController _whatsappCtrl;
   late final TextEditingController _emailToCtrl;
@@ -41,6 +42,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _hubUrlCtrl = TextEditingController(text: widget.api.hubUrl);
     _camNameCtrl = TextEditingController(text: s.cameraName);
     _camIpCtrl = TextEditingController(text: s.cameraIp);
+    _tapoCloudPassCtrl = TextEditingController();
     _geminiKeyCtrl = TextEditingController();
     _whatsappCtrl = TextEditingController(text: s.whatsappDefaultNumber);
     _emailToCtrl = TextEditingController(text: s.emailDefaultTo);
@@ -62,6 +64,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _hubUrlCtrl.dispose();
     _camNameCtrl.dispose();
     _camIpCtrl.dispose();
+    _tapoCloudPassCtrl.dispose();
     _geminiKeyCtrl.dispose();
     _whatsappCtrl.dispose();
     _emailToCtrl.dispose();
@@ -129,6 +132,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         'smtpHost': _smtpHostCtrl.text.trim(),
         'smtpUser': _smtpUserCtrl.text.trim(),
       };
+      if (_tapoCloudPassCtrl.text.trim().isNotEmpty) {
+        patch['tapoCloudPass'] = _tapoCloudPassCtrl.text.trim();
+      }
       if (_geminiKeyCtrl.text.trim().isNotEmpty) {
         patch['geminiApiKey'] = _geminiKeyCtrl.text.trim();
       }
@@ -295,6 +301,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onChanged: (v) {
                   if (v != null) setState(() => _streamPath = v);
                 },
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _tapoCloudPassCtrl,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText: s.hasTapoCloudPass
+                      ? 'Alterar senha da conta Tapo (alto-falante ativo ✓)'
+                      : 'Senha da conta TP-Link / Tapo (para falar na câmera)',
+                  hintText: 'Mesma senha que você usa no app Tapo',
+                  prefixIcon: const Icon(Icons.volume_up_rounded),
+                ),
               ),
               const SizedBox(height: 10),
               OutlinedButton.icon(
