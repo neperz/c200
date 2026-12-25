@@ -132,3 +132,22 @@ Em **Ajustes → Passo 3**, escolha o destino de gravação (Local, Google Drive
 - `app/` — Aplicativo Flutter multiplataforma (iOS, Android e Web)
 - `docs/` — Build estático da Web SPA hospedado no GitHub Pages
 - `.github/workflows/pages.yml` — Workflow de deploy automático para GitHub Pages
+
+---
+
+## 💖 Apoie o Projeto (Doação / Support)
+
+O **C200 Vision** é um projeto independente e gratuito. Se ele ajudou você a monitorar suas câmeras com mais liberdade, considere apoiar com um café!
+
+### 🇧🇷 Brasil — Pix (Chave Aleatória)
+
+[![Apoiar via Pix](https://img.shields.io/badge/Apoiar%20via-PIX-32BCAD?style=for-the-badge&logo=pix&logoColor=white)](#-brasil--pix-chave-aleat%C3%B3ria)
+
+```text
+08614fb4-af0c-4026-b220-3829a9655013
+```
+*(Copie a chave acima no app do seu banco)*
+
+### 🌍 Internacional — PayPal
+
+[![PayPal](https://img.shields.io/badge/PayPal-neperz%40gmail.com-00457C?style=for-the-badge&logo=paypal&logoColor=white)](https://www.paypal.com/donate/?business=neperz@gmail.com&currency_code=USD)

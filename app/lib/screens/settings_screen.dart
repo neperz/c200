@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../l10n/app_i18n.dart';
 import '../services/hub_api.dart';
@@ -754,6 +755,86 @@ class _SettingsScreenState extends State<SettingsScreen> {
           onPressed: _saving ? null : _saveHubSettings,
           icon: const Icon(Icons.save_rounded),
           label: Text(t('settings_save_all')),
+        ),
+        const SizedBox(height: 18),
+
+        // Support / Donation Card (Pix + PayPal)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.favorite_rounded, color: AppTheme.coral, size: 20),
+                    const SizedBox(width: 8),
+                    Text(
+                      t('support_title'),
+                      style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  t('support_sub'),
+                  style: TextStyle(fontSize: 12.5, color: AppTheme.mutedText(context)),
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.highSurface(context),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const SelectableText(
+                    '08614fb4-af0c-4026-b220-3829a9655013',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF32BCAD),
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: () async {
+                          final messenger = ScaffoldMessenger.of(context);
+                          await Clipboard.setData(
+                            const ClipboardData(text: '08614fb4-af0c-4026-b220-3829a9655013'),
+                          );
+                          if (mounted) {
+                            messenger.showSnackBar(SnackBar(content: Text('💚 ${t('support_pix_copied')}')));
+                          }
+                        },
+                        icon: const Icon(Icons.copy_rounded, size: 17),
+                        label: Text(t('support_copy_pix')),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF00457C),
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: () => launchUrl(
+                          Uri.parse('https://www.paypal.com/donate/?business=neperz@gmail.com&currency_code=USD'),
+                          mode: LaunchMode.externalApplication,
+                        ),
+                        icon: const Icon(Icons.volunteer_activism_rounded, size: 17),
+                        label: Text(t('support_paypal')),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
         ),
       ],
     );

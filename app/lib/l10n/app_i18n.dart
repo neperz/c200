@@ -154,6 +154,11 @@ class AppPrefs extends ChangeNotifier {
       'more_apps': 'Mais apps',
       'share_photo_now': 'Enviar foto agora',
       'email': 'E-mail',
+      'support_title': 'Apoie o Projeto',
+      'support_sub': 'Projeto gratuito e independente. Curtiu? Apoie com um café via Pix ou PayPal!',
+      'support_copy_pix': 'Copiar Chave Pix',
+      'support_pix_copied': 'Chave Pix copiada!',
+      'support_paypal': 'Apoiar via PayPal',
     },
     'en': {
       'tab_mosaic': 'Mosaic',
@@ -241,6 +246,11 @@ class AppPrefs extends ChangeNotifier {
       'more_apps': 'More apps',
       'share_photo_now': 'Share snapshot now',
       'email': 'Email',
+      'support_title': 'Support the Project',
+      'support_sub': 'Free and independent open-source project. Like it? Buy us a coffee via Pix or PayPal!',
+      'support_copy_pix': 'Copy Pix Key',
+      'support_pix_copied': 'Pix key copied!',
+      'support_paypal': 'Donate via PayPal',
     },
     'es': {
       'tab_mosaic': 'Mosaico',
@@ -328,6 +338,11 @@ class AppPrefs extends ChangeNotifier {
       'more_apps': 'Más apps',
       'share_photo_now': 'Enviar foto ahora',
       'email': 'Correo',
+      'support_title': 'Apoya el Proyecto',
+      'support_sub': 'Proyecto gratuito e independiente. ¿Te gustó? ¡Invítanos un café por Pix o PayPal!',
+      'support_copy_pix': 'Copiar Clave Pix',
+      'support_pix_copied': '¡Clave Pix copiada!',
+      'support_paypal': 'Donar con PayPal',
     },
   };
 }
