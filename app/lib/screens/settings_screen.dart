@@ -22,8 +22,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _smtpHostCtrl;
   late final TextEditingController _smtpUserCtrl;
   late final TextEditingController _smtpPassCtrl;
+  late final TextEditingController _storagePathCtrl;
 
   String _streamPath = 'stream2';
+  String _storageMode = 'local';
   int _segmentSeconds = 30;
   int _retentionDays = 7;
   int _maxStorageGb = 10;
@@ -43,7 +45,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _smtpHostCtrl = TextEditingController(text: s.smtpHost);
     _smtpUserCtrl = TextEditingController(text: s.smtpUser);
     _smtpPassCtrl = TextEditingController();
+    _storagePathCtrl = TextEditingController(text: s.storagePath);
     _streamPath = s.streamPath;
+    _storageMode = s.storageMode;
     _segmentSeconds = s.segmentSeconds;
     _retentionDays = s.retentionDays;
     _maxStorageGb = s.maxStorageGb;
@@ -60,6 +64,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _smtpHostCtrl.dispose();
     _smtpUserCtrl.dispose();
     _smtpPassCtrl.dispose();
+    _storagePathCtrl.dispose();
     super.dispose();
   }
 
@@ -111,6 +116,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         'segmentSeconds': _segmentSeconds,
         'retentionDays': _retentionDays,
         'maxStorageGb': _maxStorageGb,
+        'storageMode': _storageMode,
+        'storagePath': _storageMode == 'local' ? '' : _storagePathCtrl.text.trim(),
         'whatsappDefaultNumber': _whatsappCtrl.text.trim(),
         'emailDefaultTo': _emailToCtrl.text.trim(),
         'smtpHost': _smtpHostCtrl.text.trim(),
@@ -297,14 +304,112 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
 
-        // STEP 3: Storage & Timeline
+        // STEP 3: Storage & Cloud / Network Folder
         _GuidedCard(
           stepNumber: 3,
-          title: 'Armazenamento & Linha do Tempo',
-          subtitle: 'Gravação contínua em blocos curtos com limpeza automática para nunca lotar o disco.',
-          done: widget.api.status.recording,
+          title: 'Armazenamento (Local, Drive, Rede)',
+          subtitle: 'Escolha onde salvar vídeos e fotos: Mac, Google Drive, OneDrive ou pasta de rede.',
+          done: false,
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ChoiceChip(
+                    label: const Text('💻 Local'),
+                    selected: _storageMode == 'local',
+                    onSelected: (_) => setState(() {
+                      _storageMode = 'local';
+                      _storagePathCtrl.text = '';
+                    }),
+                  ),
+                  ChoiceChip(
+                    label: const Text('☁️ Google Drive'),
+                    selected: _storageMode == 'gdrive',
+                    onSelected: (_) => setState(() => _storageMode = 'gdrive'),
+                  ),
+                  ChoiceChip(
+                    label: const Text('☁️ OneDrive'),
+                    selected: _storageMode == 'onedrive',
+                    onSelected: (_) => setState(() => _storageMode = 'onedrive'),
+                  ),
+                  ChoiceChip(
+                    label: const Text('🌐 Pasta de Rede'),
+                    selected: _storageMode == 'network',
+                    onSelected: (_) => setState(() => _storageMode = 'network'),
+                  ),
+                ],
+              ),
+              if (widget.api.storageDestinations.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                const Text(
+                  'Pastas detectadas automaticamente no Mac:',
+                  style: TextStyle(fontSize: 12, color: AppTheme.textMuted, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: widget.api.storageDestinations
+                      .map(
+                        (d) => ActionChip(
+                          avatar: Icon(
+                            d.mode == 'local'
+                                ? Icons.folder_rounded
+                                : d.mode == 'network'
+                                    ? Icons.storage_rounded
+                                    : Icons.cloud_done_rounded,
+                            size: 16,
+                            color: AppTheme.cyan,
+                          ),
+                          label: Text(d.label, style: const TextStyle(fontSize: 12)),
+                          onPressed: () => setState(() {
+                            _storageMode = d.mode;
+                            _storagePathCtrl.text = d.mode == 'local' ? '' : d.path;
+                          }),
+                        ),
+                      )
+                      .toList(),
+                ),
+              ],
+              if (_storageMode != 'local') ...[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _storagePathCtrl,
+                  decoration: InputDecoration(
+                    labelText: _storageMode == 'gdrive'
+                        ? 'Pasta do Google Drive no Mac'
+                        : _storageMode == 'onedrive'
+                            ? 'Pasta do OneDrive no Mac'
+                            : 'Caminho da Pasta de Rede / Volume',
+                    hintText: _storageMode == 'gdrive'
+                        ? '~/Library/CloudStorage/GoogleDrive-seuemail/My Drive'
+                        : _storageMode == 'onedrive'
+                            ? '~/Library/CloudStorage/OneDrive-Personal'
+                            : '/Volumes/MinhaPastaDeRede',
+                    prefixIcon: const Icon(Icons.folder_open_rounded),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _storageMode == 'gdrive'
+                      ? '💡 Instale o Google Drive para Desktop no Mac: o Hub salva em C200-Vision/ e a nuvem sincroniza sozinha.'
+                      : _storageMode == 'onedrive'
+                          ? '💡 Instale o OneDrive no Mac: o Hub grava na pasta sincronizada e sobe automaticamente.'
+                          : '💡 No Finder do Mac aperte Cmd+K, conecte smb://ip-do-servidor/pasta e selecione o volume montado em /Volumes/...',
+                  style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted, height: 1.35),
+                ),
+              ],
+              if (widget.api.activeStorageBaseDir.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Pasta ativa: ${widget.api.activeStorageBaseDir}',
+                  style: const TextStyle(fontSize: 11.5, color: AppTheme.mint),
+                ),
+              ],
+              const SizedBox(height: 12),
               DropdownButtonFormField<int>(
                 initialValue: _segmentSeconds,
                 decoration: const InputDecoration(labelText: 'Duração de cada clipe'),

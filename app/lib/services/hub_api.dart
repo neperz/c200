@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:share_plus/share_plus.dart';
@@ -16,6 +17,8 @@ class HubApi extends ChangeNotifier {
   HubSettingsModel _settings = HubSettingsModel();
   List<TimelineItem> _timeline = [];
   List<PtzPreset> _presets = [];
+  List<StorageDestination> _storageDestinations = [];
+  String _activeStorageBaseDir = '';
   bool _loadingTimeline = false;
 
   String get hubUrl => _hubUrl;
@@ -25,6 +28,8 @@ class HubApi extends ChangeNotifier {
   HubSettingsModel get settings => _settings;
   List<TimelineItem> get timeline => _timeline;
   List<PtzPreset> get presets => _presets;
+  List<StorageDestination> get storageDestinations => _storageDestinations;
+  String get activeStorageBaseDir => _activeStorageBaseDir;
   bool get loadingTimeline => _loadingTimeline;
 
   static String _defaultHubUrl() {
@@ -106,6 +111,7 @@ class HubApi extends ChangeNotifier {
         fetchSettings(),
         fetchTimeline(),
         fetchPresets(),
+        fetchStorageDestinations(),
       ]);
     } else {
       _timeline = _buildDemoTimeline();
@@ -456,6 +462,48 @@ class HubApi extends ChangeNotifier {
       queryParameters: {'subject': subject, 'body': message},
     );
     await launchUrl(mailto, mode: LaunchMode.externalApplication);
+  }
+
+  Future<void> fetchStorageDestinations() async {
+    if (isDemoMode) return;
+    try {
+      final resp = await http
+          .get(Uri.parse(resolveUrl('/api/storage/destinations')))
+          .timeout(const Duration(seconds: 5));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        _storageDestinations = (data['destinations'] as List? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(StorageDestination.fromJson)
+            .toList();
+        _activeStorageBaseDir = (data['activeBaseDir'] ?? '').toString();
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> shareToExternalAiApp({
+    String? relativeImageUrl,
+    String? customPrompt,
+    String? openWebUrl,
+  }) async {
+    final prompt = (customPrompt != null && customPrompt.trim().isNotEmpty)
+        ? customPrompt.trim()
+        : 'Analise esta imagem da minha câmera residencial Tapo C200. Resuma de forma rápida e clara o que está acontecendo, se há pessoas, pets ou qualquer alerta.';
+
+    await Clipboard.setData(ClipboardData(text: prompt));
+
+    if (openWebUrl != null) {
+      await launchUrl(Uri.parse(openWebUrl), mode: LaunchMode.externalApplication);
+      return;
+    }
+
+    final bytes = await fetchSnapshotBytes(relativeUrl: relativeImageUrl);
+    await nativeShare(
+      text: prompt,
+      imageBytes: bytes,
+      filename: 'c200_analise_ia.jpg',
+    );
   }
 
   Future<void> nativeShare({required String text, Uint8List? imageBytes, String? filename}) async {

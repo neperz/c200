@@ -188,6 +188,27 @@ class HubStatus {
   }
 }
 
+class StorageDestination {
+  final String mode; // local | gdrive | onedrive | network
+  final String label;
+  final String path;
+  final bool detected;
+
+  const StorageDestination({
+    required this.mode,
+    required this.label,
+    required this.path,
+    required this.detected,
+  });
+
+  factory StorageDestination.fromJson(Map<String, dynamic> j) => StorageDestination(
+        mode: (j['mode'] ?? 'local').toString(),
+        label: (j['label'] ?? 'Pasta').toString(),
+        path: (j['path'] ?? '').toString(),
+        detected: j['detected'] == true,
+      );
+}
+
 class HubSettingsModel {
   String cameraName;
   String cameraIp;
@@ -196,6 +217,8 @@ class HubSettingsModel {
   int segmentSeconds;
   int retentionDays;
   int maxStorageGb;
+  String storageMode; // local | gdrive | onedrive | network
+  String storagePath;
   String geminiModel;
   String whatsappDefaultNumber;
   String smtpHost;
@@ -215,6 +238,8 @@ class HubSettingsModel {
     this.segmentSeconds = 30,
     this.retentionDays = 7,
     this.maxStorageGb = 10,
+    this.storageMode = 'local',
+    this.storagePath = '',
     this.geminiModel = 'gemini-2.5-flash',
     this.whatsappDefaultNumber = '',
     this.smtpHost = 'smtp.gmail.com',
@@ -235,6 +260,8 @@ class HubSettingsModel {
         segmentSeconds: (j['segmentSeconds'] as num? ?? 30).toInt(),
         retentionDays: (j['retentionDays'] as num? ?? 7).toInt(),
         maxStorageGb: (j['maxStorageGb'] as num? ?? 10).toInt(),
+        storageMode: (j['storageMode'] ?? 'local').toString(),
+        storagePath: (j['storagePath'] ?? '').toString(),
         geminiModel: (j['geminiModel'] ?? 'gemini-2.5-flash').toString(),
         whatsappDefaultNumber: (j['whatsappDefaultNumber'] ?? '').toString(),
         smtpHost: (j['smtpHost'] ?? 'smtp.gmail.com').toString(),

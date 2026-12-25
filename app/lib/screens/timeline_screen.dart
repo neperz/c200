@@ -692,6 +692,36 @@ class _MediaDetailSheetState extends State<_MediaDetailSheet> {
             ],
           ),
 
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () async {
+                final messenger = ScaffoldMessenger.of(context);
+                await widget.api.shareToExternalAiApp(
+                  relativeImageUrl: _item.thumbUrl.isNotEmpty ? _item.thumbUrl : _item.mediaUrl,
+                );
+                if (mounted) {
+                  messenger.showSnackBar(
+                    const SnackBar(
+                      content: Text('📋 Prompt copiado! Escolha Gemini, ChatGPT ou Claude na lista.'),
+                    ),
+                  );
+                }
+              },
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(color: AppTheme.mint.withValues(alpha: 0.6)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                padding: const EdgeInsets.symmetric(vertical: 12),
+              ),
+              icon: const Icon(Icons.phone_iphone_rounded, color: AppTheme.mint, size: 18),
+              label: const Text(
+                'Enviar p/ Gemini, ChatGPT ou Claude do celular',
+                style: TextStyle(color: AppTheme.mint, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+
           if (summary != null) ...[
             const SizedBox(height: 16),
             Card(

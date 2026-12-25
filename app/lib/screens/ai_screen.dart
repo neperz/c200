@@ -186,11 +186,122 @@ class _AiScreenState extends State<AiScreen> {
                   child: TextButton.icon(
                     onPressed: widget.onOpenSettings,
                     icon: const Icon(Icons.key_rounded, size: 16),
-                    label: const Text('Configurar chave Gemini grátis'),
+                    label: const Text('Configurar chave Gemini grátis (opcional)'),
                   ),
                 ),
               ],
             ],
+          ),
+        ),
+
+        const SizedBox(height: 14),
+
+        // Zero-Key Card: Use Gemini / ChatGPT / Claude already installed on phone!
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.phone_iphone_rounded, color: AppTheme.mint, size: 20),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Usar app de IA do seu celular (sem chave!)',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Envia a foto da câmera + o pedido pronto para o Gemini, ChatGPT, Claude ou qualquer app de IA já instalado.',
+                  style: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      await widget.api.shareToExternalAiApp(
+                        customPrompt: _promptCtrl.text.trim(),
+                      );
+                      if (mounted) {
+                        messenger.showSnackBar(
+                          const SnackBar(
+                            content: Text('📋 Prompt copiado! Escolha Gemini, ChatGPT ou Claude na lista.'),
+                          ),
+                        );
+                      }
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.mint,
+                      foregroundColor: const Color(0xFF04101B),
+                    ),
+                    icon: const Icon(Icons.ios_share_rounded),
+                    label: const Text('Enviar Foto para Gemini / ChatGPT / Claude'),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ActionChip(
+                      avatar: const Icon(Icons.auto_awesome_rounded, size: 16, color: AppTheme.cyan),
+                      label: const Text('Abrir Gemini'),
+                      onPressed: () async {
+                        final messenger = ScaffoldMessenger.of(context);
+                        await widget.api.shareToExternalAiApp(
+                          customPrompt: _promptCtrl.text.trim(),
+                          openWebUrl: 'https://gemini.google.com/app',
+                        );
+                        if (mounted) {
+                          messenger.showSnackBar(
+                            const SnackBar(content: Text('📋 Prompt copiado! Cole no Gemini.')),
+                          );
+                        }
+                      },
+                    ),
+                    ActionChip(
+                      avatar: const Icon(Icons.chat_bubble_rounded, size: 16, color: AppTheme.mint),
+                      label: const Text('Abrir ChatGPT'),
+                      onPressed: () async {
+                        final messenger = ScaffoldMessenger.of(context);
+                        await widget.api.shareToExternalAiApp(
+                          customPrompt: _promptCtrl.text.trim(),
+                          openWebUrl: 'https://chatgpt.com',
+                        );
+                        if (mounted) {
+                          messenger.showSnackBar(
+                            const SnackBar(content: Text('📋 Prompt copiado! Cole no ChatGPT.')),
+                          );
+                        }
+                      },
+                    ),
+                    ActionChip(
+                      avatar: const Icon(Icons.psychology_rounded, size: 16, color: AppTheme.amber),
+                      label: const Text('Abrir Claude'),
+                      onPressed: () async {
+                        final messenger = ScaffoldMessenger.of(context);
+                        await widget.api.shareToExternalAiApp(
+                          customPrompt: _promptCtrl.text.trim(),
+                          openWebUrl: 'https://claude.ai/new',
+                        );
+                        if (mounted) {
+                          messenger.showSnackBar(
+                            const SnackBar(content: Text('📋 Prompt copiado! Cole no Claude.')),
+                          );
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
 
