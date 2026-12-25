@@ -14,6 +14,8 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _hubUrlCtrl;
+  late final TextEditingController _remoteUrlCtrl;
+  late final TextEditingController _hubTokenCtrl;
   late final TextEditingController _camNameCtrl;
   late final TextEditingController _camIpCtrl;
   late final TextEditingController _tapoCloudPassCtrl;
@@ -40,6 +42,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.initState();
     final s = widget.api.settings;
     _hubUrlCtrl = TextEditingController(text: widget.api.hubUrl);
+    _remoteUrlCtrl = TextEditingController(
+      text: widget.api.remoteHubUrl.isNotEmpty
+          ? widget.api.remoteHubUrl
+          : (widget.api.detectedTunnelUrl ?? ''),
+    );
+    _hubTokenCtrl = TextEditingController(text: widget.api.hubToken);
     _camNameCtrl = TextEditingController(text: s.cameraName);
     _camIpCtrl = TextEditingController(text: s.cameraIp);
     _tapoCloudPassCtrl = TextEditingController();
@@ -62,6 +70,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void dispose() {
     _hubUrlCtrl.dispose();
+    _remoteUrlCtrl.dispose();
+    _hubTokenCtrl.dispose();
     _camNameCtrl.dispose();
     _camIpCtrl.dispose();
     _tapoCloudPassCtrl.dispose();
@@ -78,6 +88,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _connectHub() async {
     setState(() => _saving = true);
     await widget.api.setForceDemo(false);
+    await widget.api.setRemoteConfig(
+      remoteUrl: _remoteUrlCtrl.text,
+      token: _hubTokenCtrl.text,
+    );
     await widget.api.setHubUrl(_hubUrlCtrl.text);
     final ok = widget.api.status.online;
     if (mounted) {
@@ -86,7 +100,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         SnackBar(
           content: Text(ok
               ? '✅ Conectado ao Hub em ${widget.api.hubUrl}!'
-              : '⚠️ Hub não respondeu. Verifique se o servidor está rodando no Mac.'),
+              : '⚠️ Hub não respondeu. Verifique URL e Token de acesso externo.'),
         ),
       );
     }
@@ -230,9 +244,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
               TextField(
                 controller: _hubUrlCtrl,
                 decoration: const InputDecoration(
-                  labelText: 'Endereço do Hub',
-                  hintText: 'http://192.168.15.14:8787',
+                  labelText: 'Endereço do Hub (Wi-Fi ou HTTPS)',
+                  hintText: 'http://192.168.0.37:8787 ou https://...trycloudflare.com',
                   prefixIcon: Icon(Icons.dns_rounded),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _remoteUrlCtrl,
+                decoration: InputDecoration(
+                  labelText: 'URL Cloudflare Tunnel (acesso fora de casa)',
+                  hintText: 'https://xxxx.trycloudflare.com',
+                  prefixIcon: const Icon(Icons.public_rounded),
+                  suffixIcon: widget.api.detectedTunnelUrl != null
+                      ? IconButton(
+                          tooltip: 'Usar túnel detectado',
+                          icon: const Icon(Icons.auto_fix_high_rounded, color: AppTheme.cyan),
+                          onPressed: () {
+                            setState(() {
+                              _remoteUrlCtrl.text = widget.api.detectedTunnelUrl!;
+                            });
+                          },
+                        )
+                      : null,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _hubTokenCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Token de Acesso Externo (obrigatório fora do Wi-Fi)',
+                  hintText: 'Cole seu token do Hub',
+                  prefixIcon: Icon(Icons.lock_rounded),
                 ),
               ),
               const SizedBox(height: 10),
@@ -242,7 +286,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     child: FilledButton.icon(
                       onPressed: _saving ? null : _connectHub,
                       icon: const Icon(Icons.link_rounded),
-                      label: const Text('Conectar / Testar'),
+                      label: const Text('Conectar / Salvar'),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -257,9 +301,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
               ),
               const SizedBox(height: 10),
-              const Text(
-                '💡 Dica GitHub Pages: na rede Wi-Fi de casa use http://192.168.15.14:8787. Para acessar fora de casa (HTTPS), rode "cloudflared tunnel --url http://localhost:8787" e cole a URL HTTPS aqui.',
-                style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted, height: 1.35),
+              Text(
+                widget.api.detectedTunnelUrl != null
+                    ? '🌐 Túnel Cloudflare ativo: ${widget.api.detectedTunnelUrl} (salvo automaticamente como fallback para 4G/5G!).'
+                    : '💡 Na rua (4G/5G) ou no GitHub Pages, o app usa a URL Cloudflare HTTPS protegida pelo seu Token.',
+                style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted, height: 1.35),
               ),
             ],
           ),

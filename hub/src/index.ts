@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import cors from 'cors';
@@ -35,6 +36,69 @@ const app = express();
 
 app.use(cors({ origin: '*' }));
 app.use(express.json({ limit: '15mb' }));
+
+function isPrivateLanRequest(req: express.Request): boolean {
+  if (req.headers['cf-connecting-ip'] || req.headers['cf-ray'] || req.headers['x-forwarded-for']) {
+    return false;
+  }
+  const ip = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  return (
+    ip === '127.0.0.1' ||
+    ip === '::1' ||
+    ip.startsWith('192.168.') ||
+    ip.startsWith('10.') ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(ip)
+  );
+}
+
+// Protect all /api/* routes when accessed externally (e.g. via Cloudflare Tunnel)
+app.use('/api', (req, res, next) => {
+  if (req.method === 'OPTIONS') return next();
+  if (isPrivateLanRequest(req)) return next();
+
+  const expected = loadSettings().accessToken.trim();
+  if (!expected) return next();
+
+  const bearer = req.headers.authorization?.replace(/^Bearer\s+/i, '').trim() || '';
+  const headerToken = String(req.headers['x-hub-token'] || '').trim();
+  const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+  const provided = bearer || headerToken || queryToken;
+
+  if (provided === expected) return next();
+  return res.status(401).json({
+    ok: false,
+    authRequired: true,
+    error: 'Token de acesso externo obrigatório. Informe o token em Ajustes → Passo 1.',
+  });
+});
+
+function readActiveTunnelUrl(): string | null {
+  const candidates = [
+    path.join(os.homedir(), 'Library', 'Logs', 'c200-tunnel.err.log'),
+    path.join(os.homedir(), 'Library', 'Logs', 'c200-tunnel.log'),
+  ];
+  for (const file of candidates) {
+    try {
+      if (!fs.existsSync(file)) continue;
+      const content = fs.readFileSync(file, 'utf-8');
+      const matches = content.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/gi);
+      if (matches && matches.length > 0) {
+        return matches[matches.length - 1];
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
+app.get('/api/tunnel', (_req, res) => {
+  res.json({
+    ok: true,
+    tunnelUrl: readActiveTunnelUrl(),
+    tokenConfigured: Boolean(loadSettings().accessToken.trim()),
+  });
+});
 
 // Health & Status
 app.get('/api/status', async (_req, res) => {
@@ -472,6 +536,7 @@ app.put('/api/settings', (req, res) => {
     'cameraUser',
     'cameraPass',
     'tapoCloudPass',
+    'accessToken',
     'recordingEnabled',
     'recordingMode',
     'motionSensitivity',

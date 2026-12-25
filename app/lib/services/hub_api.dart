@@ -9,9 +9,14 @@ import '../models/hub_models.dart';
 
 class HubApi extends ChangeNotifier {
   static const _hubUrlKey = 'c200_hub_url';
+  static const _remoteUrlKey = 'c200_remote_hub_url';
+  static const _hubTokenKey = 'c200_hub_token';
   static const _demoPrefKey = 'c200_force_demo';
 
   String _hubUrl = _defaultHubUrl();
+  String _remoteHubUrl = '';
+  String _hubToken = '';
+  String? _detectedTunnelUrl;
   bool _forceDemo = false;
   HubStatus _status = HubStatus.demo();
   HubSettingsModel _settings = HubSettingsModel();
@@ -24,6 +29,9 @@ class HubApi extends ChangeNotifier {
   bool _loadingTimeline = false;
 
   String get hubUrl => _hubUrl;
+  String get remoteHubUrl => _remoteHubUrl;
+  String get hubToken => _hubToken;
+  String? get detectedTunnelUrl => _detectedTunnelUrl;
   bool get forceDemo => _forceDemo;
   bool get isDemoMode => _forceDemo || !_status.online;
   HubStatus get status => _status;
@@ -67,13 +75,28 @@ class HubApi extends ChangeNotifier {
         _hubUrl,
         'http://192.168.0.37:8787',
         'http://192.168.15.14:8787',
+        if (_remoteHubUrl.isNotEmpty) _remoteHubUrl,
         if (kIsWeb) 'http://localhost:8787',
       }.toList();
 
+  Map<String, String> _authHeaders({bool json = false}) => {
+        if (json) 'Content-Type': 'application/json',
+        if (_hubToken.isNotEmpty) 'X-Hub-Token': _hubToken,
+      };
+
   String resolveUrl(String path) {
-    if (path.startsWith('http://') || path.startsWith('https://')) return path;
-    final base = _hubUrl.endsWith('/') ? _hubUrl.substring(0, _hubUrl.length - 1) : _hubUrl;
-    return '$base$path';
+    String url;
+    if (path.startsWith('http://') || path.startsWith('https://')) {
+      url = path;
+    } else {
+      final base = _hubUrl.endsWith('/') ? _hubUrl.substring(0, _hubUrl.length - 1) : _hubUrl;
+      url = '$base$path';
+    }
+    if (_hubToken.isNotEmpty && !url.contains('token=')) {
+      final sep = url.contains('?') ? '&' : '?';
+      url = '$url${sep}token=${Uri.encodeQueryComponent(_hubToken)}';
+    }
+    return url;
   }
 
   String get liveMjpegUrl => resolveUrl(activeCamera.mjpegUrl);
@@ -89,8 +112,45 @@ class HubApi extends ChangeNotifier {
     if (savedUrl != null && savedUrl.trim().isNotEmpty) {
       _hubUrl = savedUrl.trim();
     }
+    _remoteHubUrl = prefs.getString(_remoteUrlKey)?.trim() ?? '';
+    _hubToken = prefs.getString(_hubTokenKey)?.trim() ?? '';
     _forceDemo = prefs.getBool(_demoPrefKey) ?? false;
     await refreshAll();
+  }
+
+  Future<void> setRemoteConfig({String? remoteUrl, String? token}) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (remoteUrl != null) {
+      _remoteHubUrl = remoteUrl.trim().replaceAll(RegExp(r'/+$'), '');
+      await prefs.setString(_remoteUrlKey, _remoteHubUrl);
+    }
+    if (token != null) {
+      _hubToken = token.trim();
+      await prefs.setString(_hubTokenKey, _hubToken);
+    }
+    notifyListeners();
+  }
+
+  Future<void> fetchTunnelInfo() async {
+    if (isDemoMode) return;
+    try {
+      final resp = await http
+          .get(Uri.parse(resolveUrl('/api/tunnel')), headers: _authHeaders())
+          .timeout(const Duration(seconds: 4));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        final url = data['tunnelUrl']?.toString();
+        if (url != null && url.startsWith('https://')) {
+          _detectedTunnelUrl = url;
+          if (_remoteHubUrl.isEmpty || _remoteHubUrl.contains('.trycloudflare.com')) {
+            _remoteHubUrl = url;
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString(_remoteUrlKey, url);
+          }
+          notifyListeners();
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> setHubUrl(String url) async {
@@ -138,6 +198,7 @@ class HubApi extends ChangeNotifier {
         fetchTimeline(),
         fetchPresets(),
         fetchStorageDestinations(),
+        fetchTunnelInfo(),
       ]);
     } else {
       _cameras = _buildDemoCameras();
@@ -255,8 +316,9 @@ class HubApi extends ChangeNotifier {
     for (final candidate in _candidateHubUrls) {
       try {
         final base = candidate.endsWith('/') ? candidate.substring(0, candidate.length - 1) : candidate;
+        final tokenQuery = _hubToken.isNotEmpty ? '?token=${Uri.encodeQueryComponent(_hubToken)}' : '';
         final resp = await http
-            .get(Uri.parse('$base/api/status'))
+            .get(Uri.parse('$base/api/status$tokenQuery'), headers: _authHeaders())
             .timeout(const Duration(seconds: 3));
         if (resp.statusCode == 200) {
           final json = jsonDecode(resp.body) as Map<String, dynamic>;

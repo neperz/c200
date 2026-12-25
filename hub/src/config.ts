@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -25,6 +26,7 @@ export interface HubSettings {
   cameraUser?: string;
   cameraPass?: string;
   tapoCloudPass?: string;
+  accessToken: string;
   recordingEnabled: boolean;
   recordingMode: 'motion' | 'continuous';
   motionSensitivity: 'low' | 'medium' | 'high';
@@ -64,6 +66,7 @@ const DEFAULT_SETTINGS: HubSettings = {
   streamPath: 'stream2',
   cameras: [],
   keyFilePath: path.join(os.homedir(), 'c200.key'),
+  accessToken: '',
   recordingEnabled: true,
   recordingMode: 'motion',
   motionSensitivity: 'medium',
@@ -106,6 +109,14 @@ export function loadSettings(): HubSettings {
       },
     ];
   }
+  if (!merged.accessToken || merged.accessToken.trim().length < 6) {
+    merged.accessToken = crypto.randomBytes(6).toString('hex');
+    try {
+      fs.writeFileSync(SETTINGS_FILE, JSON.stringify(merged, null, 2), 'utf-8');
+    } catch {
+      // ignore
+    }
+  }
   return merged;
 }
 
@@ -138,23 +149,32 @@ export function saveSettings(patch: Partial<HubSettings>): HubSettings {
 
 export function getPublicSettings(): Omit<
   HubSettings,
-  'cameraPass' | 'smtpPass' | 'geminiApiKey' | 'tapoCloudPass'
+  'cameraPass' | 'smtpPass' | 'geminiApiKey' | 'tapoCloudPass' | 'accessToken'
 > & {
   hasCameraCreds: boolean;
   hasTapoCloudPass: boolean;
   hasGeminiKey: boolean;
   hasSmtpPass: boolean;
+  hasAccessToken: boolean;
   lanIp: string;
 } {
   const s = loadSettings();
   const creds = resolveCameraCredentials(s);
-  const { cameraPass: _cp, smtpPass: _sp, geminiApiKey: _gk, tapoCloudPass: _tp, ...rest } = s;
+  const {
+    cameraPass: _cp,
+    smtpPass: _sp,
+    geminiApiKey: _gk,
+    tapoCloudPass: _tp,
+    accessToken: _at,
+    ...rest
+  } = s;
   return {
     ...rest,
     hasCameraCreds: Boolean(creds.user && creds.pass),
     hasTapoCloudPass: Boolean(s.tapoCloudPass?.trim()),
     hasGeminiKey: Boolean(s.geminiApiKey.trim()),
     hasSmtpPass: Boolean(s.smtpPass.trim()),
+    hasAccessToken: Boolean(s.accessToken.trim()),
     lanIp: getLanIp(),
   };
 }
