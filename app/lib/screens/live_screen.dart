@@ -341,6 +341,36 @@ class _LiveScreenState extends State<LiveScreen> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
         children: [
+          if (widget.api.cameras.length > 1)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: widget.api.cameras
+                      .map(
+                        (cam) => Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(cam.name),
+                            selected: cam.id == widget.api.activeCameraId,
+                            selectedColor: AppTheme.cyan.withValues(alpha: 0.22),
+                            backgroundColor: AppTheme.surface,
+                            labelStyle: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12.5,
+                              color: cam.id == widget.api.activeCameraId
+                                  ? AppTheme.cyan
+                                  : AppTheme.textPrimary,
+                            ),
+                            onSelected: (_) => widget.api.selectCamera(cam.id),
+                          ),
+                        ),
+                      )
+                      .toList(),
+                ),
+              ),
+            ),
           if (isDemo)
             Container(
               margin: const EdgeInsets.only(bottom: 12),

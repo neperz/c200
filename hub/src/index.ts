@@ -3,11 +3,15 @@ import path from 'node:path';
 import express from 'express';
 import cors from 'cors';
 import {
+  type CameraConfig,
   detectStorageDestinations,
+  getCameraById,
   getLanIp,
+  getPublicCameras,
   getPublicSettings,
   getStorageDirs,
   HUB_ROOT,
+  listCameras,
   loadSettings,
   saveSettings,
 } from './config.js';
@@ -56,28 +60,91 @@ app.get('/api/status', async (_req, res) => {
   });
 });
 
-app.get('/api/camera/test', async (_req, res) => {
-  const onvif = await testOnvifConnection();
-  let snapshotOk = false;
-  let snapshotError: string | undefined;
-  try {
-    const buf = await liveStreamHub.getSnapshotBuffer();
-    snapshotOk = buf.length > 100;
-  } catch (err) {
-    snapshotError = err instanceof Error ? err.message : String(err);
+// Multi-camera CRUD & Live Monitor endpoints
+app.get('/api/cameras', (_req, res) => {
+  const cams = getPublicCameras().map((c) => ({
+    ...c,
+    stream: liveStreamHub.getStatus(c.id),
+    mjpegUrl: `/api/cameras/${encodeURIComponent(c.id)}/mjpeg`,
+    mosaicUrl: `/api/cameras/${encodeURIComponent(c.id)}/mjpeg?quality=mosaic`,
+    snapshotUrl: `/api/cameras/${encodeURIComponent(c.id)}/snapshot`,
+  }));
+  res.json({ ok: true, cameras: cams });
+});
+
+app.post('/api/cameras', (req, res) => {
+  const body = req.body ?? {};
+  const name = String(body.name || '').trim();
+  const ip = String(body.ip || '').trim();
+  if (!name || !ip) {
+    return res.status(400).json({ ok: false, error: 'Nome e IP da câmera são obrigatórios.' });
   }
-  res.json({ ok: onvif.ok && snapshotOk, onvif, snapshot: { ok: snapshotOk, error: snapshotError } });
+  const settings = loadSettings();
+  const id = `cam-${Date.now().toString(36)}`;
+  const nextCam: CameraConfig = {
+    id,
+    name,
+    ip,
+    rtspPort: Number(body.rtspPort || 554),
+    onvifPort: Number(body.onvifPort || 2020),
+    streamPath: body.streamPath === 'stream1' ? 'stream1' : 'stream2',
+    user: body.user ? String(body.user).trim() : undefined,
+    pass: body.pass ? String(body.pass).trim() : undefined,
+    enabled: true,
+  };
+  saveSettings({ cameras: [...listCameras(settings), nextCam] });
+  res.json({ ok: true, camera: getPublicCameras().find((c) => c.id === id) });
 });
 
-// Live MJPEG stream
-app.get('/api/live/mjpeg', (_req, res) => {
-  liveStreamHub.addClient(res);
+app.put('/api/cameras/:id', (req, res) => {
+  const id = req.params.id;
+  const body = req.body ?? {};
+  const settings = loadSettings();
+  const cams = listCameras(settings);
+  const idx = cams.findIndex((c) => c.id === id);
+  if (idx === -1) return res.status(404).json({ ok: false, error: 'Câmera não encontrada.' });
+  const prev = cams[idx];
+  const updated: CameraConfig = {
+    ...prev,
+    name: body.name ? String(body.name).trim() : prev.name,
+    ip: body.ip ? String(body.ip).trim() : prev.ip,
+    rtspPort: body.rtspPort ? Number(body.rtspPort) : prev.rtspPort,
+    onvifPort: body.onvifPort ? Number(body.onvifPort) : prev.onvifPort,
+    streamPath: body.streamPath === 'stream1' || body.streamPath === 'stream2' ? body.streamPath : prev.streamPath,
+    user: body.user !== undefined ? String(body.user).trim() || undefined : prev.user,
+    pass: body.pass !== undefined && String(body.pass).trim() !== '' ? String(body.pass).trim() : prev.pass,
+    enabled: typeof body.enabled === 'boolean' ? body.enabled : prev.enabled,
+  };
+  cams[idx] = updated;
+  saveSettings({ cameras: cams });
+  liveStreamHub.restart(id);
+  res.json({ ok: true, camera: getPublicCameras().find((c) => c.id === id) });
 });
 
-// Instant snapshot (raw JPEG)
-app.get('/api/snapshot', async (_req, res) => {
+app.delete('/api/cameras/:id', (req, res) => {
+  const id = req.params.id;
+  const settings = loadSettings();
+  const cams = listCameras(settings);
+  if (cams.length <= 1) {
+    return res.status(400).json({ ok: false, error: 'Mantenha pelo menos 1 câmera configurada.' });
+  }
+  const filtered = cams.filter((c) => c.id !== id);
+  if (filtered.length === cams.length) {
+    return res.status(404).json({ ok: false, error: 'Câmera não encontrada.' });
+  }
+  liveStreamHub.stopCamera(id);
+  saveSettings({ cameras: filtered });
+  res.json({ ok: true });
+});
+
+app.get('/api/cameras/:id/mjpeg', (req, res) => {
+  const quality = req.query.quality === 'mosaic' ? 'mosaic' : 'full';
+  liveStreamHub.addClient(res, req.params.id, quality);
+});
+
+app.get('/api/cameras/:id/snapshot', async (req, res) => {
   try {
-    const buf = await liveStreamHub.getSnapshotBuffer();
+    const buf = await liveStreamHub.getSnapshotBuffer(req.params.id);
     res.setHeader('Content-Type', 'image/jpeg');
     res.setHeader('Cache-Control', 'no-store');
     res.send(buf);
@@ -86,10 +153,9 @@ app.get('/api/snapshot', async (_req, res) => {
   }
 });
 
-// Capture and persist snapshot to Timeline
-app.post('/api/snapshots', async (_req, res) => {
+app.post('/api/cameras/:id/snapshots', async (req, res) => {
   try {
-    const saved = await liveStreamHub.captureAndSaveSnapshot();
+    const saved = await liveStreamHub.captureAndSaveSnapshot(req.params.id);
     res.json({
       ok: true,
       item: {
@@ -108,40 +174,115 @@ app.post('/api/snapshots', async (_req, res) => {
   }
 });
 
-// PTZ Controls
+app.get('/api/cameras/:id/test', async (req, res) => {
+  const cam = getCameraById(req.params.id);
+  const onvif = await testOnvifConnection(cam.id);
+  let snapshotOk = false;
+  let snapshotError: string | undefined;
+  try {
+    const buf = await liveStreamHub.getSnapshotBuffer(cam.id);
+    snapshotOk = buf.length > 100;
+  } catch (err) {
+    snapshotError = err instanceof Error ? err.message : String(err);
+  }
+  res.json({ ok: onvif.ok && snapshotOk, onvif, snapshot: { ok: snapshotOk, error: snapshotError } });
+});
+
+app.get('/api/camera/test', async (req, res) => {
+  const cameraId = req.query.cameraId ? String(req.query.cameraId) : undefined;
+  const onvif = await testOnvifConnection(cameraId);
+  let snapshotOk = false;
+  let snapshotError: string | undefined;
+  try {
+    const buf = await liveStreamHub.getSnapshotBuffer(cameraId);
+    snapshotOk = buf.length > 100;
+  } catch (err) {
+    snapshotError = err instanceof Error ? err.message : String(err);
+  }
+  res.json({ ok: onvif.ok && snapshotOk, onvif, snapshot: { ok: snapshotOk, error: snapshotError } });
+});
+
+// Live MJPEG stream (default camera or ?cameraId=)
+app.get('/api/live/mjpeg', (req, res) => {
+  const cameraId = req.query.cameraId ? String(req.query.cameraId) : undefined;
+  const quality = req.query.quality === 'mosaic' ? 'mosaic' : 'full';
+  liveStreamHub.addClient(res, cameraId, quality);
+});
+
+// Instant snapshot (raw JPEG)
+app.get('/api/snapshot', async (req, res) => {
+  try {
+    const cameraId = req.query.cameraId ? String(req.query.cameraId) : undefined;
+    const buf = await liveStreamHub.getSnapshotBuffer(cameraId);
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(buf);
+  } catch (err) {
+    res.status(502).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// Capture and persist snapshot to Timeline
+app.post('/api/snapshots', async (req, res) => {
+  try {
+    const cameraId = req.body?.cameraId ? String(req.body.cameraId) : undefined;
+    const saved = await liveStreamHub.captureAndSaveSnapshot(cameraId);
+    res.json({
+      ok: true,
+      item: {
+        id: saved.id,
+        type: 'snapshot',
+        date: saved.timestamp.slice(0, 10),
+        timestamp: saved.timestamp,
+        filename: saved.filename,
+        sizeBytes: saved.sizeBytes,
+        mediaUrl: `/api/media/snapshot/${encodeURIComponent(saved.timestamp.slice(0, 10))}/${encodeURIComponent(saved.filename)}`,
+        thumbUrl: `/api/media/snapshot/${encodeURIComponent(saved.timestamp.slice(0, 10))}/${encodeURIComponent(saved.filename)}`,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// PTZ Controls (supports optional cameraId in body or query)
 app.post('/api/ptz/move', async (req, res) => {
   try {
     const pan = Number(req.body?.pan ?? 0);
     const tilt = Number(req.body?.tilt ?? 0);
     const durationMs = Number(req.body?.durationMs ?? 450);
-    await ptzContinuousMove(pan, tilt, durationMs);
+    const cameraId = req.body?.cameraId ? String(req.body.cameraId) : undefined;
+    await ptzContinuousMove(pan, tilt, durationMs, cameraId);
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
   }
 });
 
-app.post('/api/ptz/stop', async (_req, res) => {
+app.post('/api/ptz/stop', async (req, res) => {
   try {
-    await ptzStop();
+    const cameraId = req.body?.cameraId ? String(req.body.cameraId) : undefined;
+    await ptzStop(cameraId);
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
   }
 });
 
-app.post('/api/ptz/home', async (_req, res) => {
+app.post('/api/ptz/home', async (req, res) => {
   try {
-    await ptzGotoHome();
+    const cameraId = req.body?.cameraId ? String(req.body.cameraId) : undefined;
+    await ptzGotoHome(cameraId);
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
   }
 });
 
-app.get('/api/ptz/presets', async (_req, res) => {
+app.get('/api/ptz/presets', async (req, res) => {
   try {
-    const presets = await ptzGetPresets();
+    const cameraId = req.query.cameraId ? String(req.query.cameraId) : undefined;
+    const presets = await ptzGetPresets(cameraId);
     res.json({ ok: true, presets });
   } catch (err) {
     res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
@@ -151,7 +292,8 @@ app.get('/api/ptz/presets', async (_req, res) => {
 app.post('/api/ptz/presets', async (req, res) => {
   try {
     const name = String(req.body?.name || `Ponto ${Date.now().toString().slice(-3)}`);
-    const token = await ptzSetPreset(name);
+    const cameraId = req.body?.cameraId ? String(req.body.cameraId) : undefined;
+    const token = await ptzSetPreset(name, cameraId);
     res.json({ ok: true, token, name });
   } catch (err) {
     res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
@@ -160,7 +302,8 @@ app.post('/api/ptz/presets', async (req, res) => {
 
 app.post('/api/ptz/presets/:token/goto', async (req, res) => {
   try {
-    await ptzGotoPreset(req.params.token);
+    const cameraId = req.body?.cameraId ? String(req.body.cameraId) : undefined;
+    await ptzGotoPreset(req.params.token, cameraId);
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });

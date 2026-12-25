@@ -2,12 +2,25 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
+export interface CameraConfig {
+  id: string;
+  name: string;
+  ip: string;
+  rtspPort: number;
+  onvifPort: number;
+  streamPath: 'stream1' | 'stream2';
+  user?: string;
+  pass?: string;
+  enabled: boolean;
+}
+
 export interface HubSettings {
   cameraName: string;
   cameraIp: string;
   rtspPort: number;
   onvifPort: number;
   streamPath: 'stream1' | 'stream2';
+  cameras: CameraConfig[];
   keyFilePath: string;
   cameraUser?: string;
   cameraPass?: string;
@@ -48,6 +61,7 @@ const DEFAULT_SETTINGS: HubSettings = {
   rtspPort: 554,
   onvifPort: 2020,
   streamPath: 'stream2',
+  cameras: [],
   keyFilePath: path.join(os.homedir(), 'c200.key'),
   recordingEnabled: true,
   recordingMode: 'motion',
@@ -69,15 +83,49 @@ const DEFAULT_SETTINGS: HubSettings = {
 };
 
 export function loadSettings(): HubSettings {
+  let merged: HubSettings = { ...DEFAULT_SETTINGS, cameras: [] };
   try {
     if (fs.existsSync(SETTINGS_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf-8')) as Partial<HubSettings>;
-      return { ...DEFAULT_SETTINGS, ...parsed };
+      merged = { ...DEFAULT_SETTINGS, ...parsed, cameras: Array.isArray(parsed.cameras) ? parsed.cameras : [] };
     }
   } catch {
     // fallback to default
   }
-  return { ...DEFAULT_SETTINGS };
+  if (!merged.cameras || merged.cameras.length === 0) {
+    merged.cameras = [
+      {
+        id: 'cam-1',
+        name: merged.cameraName || 'Tapo C200',
+        ip: merged.cameraIp || '192.168.15.113',
+        rtspPort: merged.rtspPort || 554,
+        onvifPort: merged.onvifPort || 2020,
+        streamPath: merged.streamPath || 'stream2',
+        enabled: true,
+      },
+    ];
+  }
+  return merged;
+}
+
+export function listCameras(settings = loadSettings()): CameraConfig[] {
+  return settings.cameras;
+}
+
+export function getCameraById(cameraId?: string, settings = loadSettings()): CameraConfig {
+  const cams = listCameras(settings);
+  if (cameraId) {
+    const found = cams.find((c) => c.id === cameraId);
+    if (found) return found;
+  }
+  return cams[0];
+}
+
+export function getPublicCameras(settings = loadSettings()) {
+  return listCameras(settings).map(({ pass: _p, ...rest }) => ({
+    ...rest,
+    hasCustomCreds: Boolean(rest.user),
+  }));
 }
 
 export function saveSettings(patch: Partial<HubSettings>): HubSettings {
@@ -105,7 +153,13 @@ export function getPublicSettings(): Omit<HubSettings, 'cameraPass' | 'smtpPass'
   };
 }
 
-export function resolveCameraCredentials(settings = loadSettings()): { user: string; pass: string } {
+export function resolveCameraCredentials(
+  settings = loadSettings(),
+  camera?: CameraConfig,
+): { user: string; pass: string } {
+  if (camera?.user && camera?.pass) {
+    return { user: camera.user, pass: camera.pass };
+  }
   if (settings.cameraUser && settings.cameraPass) {
     return { user: settings.cameraUser, pass: settings.cameraPass };
   }
@@ -134,12 +188,17 @@ export function resolveCameraCredentials(settings = loadSettings()): { user: str
   return { user: '', pass: '' };
 }
 
-export function getRtspUrl(settings = loadSettings(), streamOverride?: 'stream1' | 'stream2'): string {
-  const { user, pass } = resolveCameraCredentials(settings);
+export function getRtspUrl(
+  settings = loadSettings(),
+  streamOverride?: 'stream1' | 'stream2',
+  cameraId?: string,
+): string {
+  const cam = getCameraById(cameraId, settings);
+  const { user, pass } = resolveCameraCredentials(settings, cam);
   const u = encodeURIComponent(user);
   const p = encodeURIComponent(pass);
-  const stream = streamOverride ?? settings.streamPath;
-  return `rtsp://${u}:${p}@${settings.cameraIp}:${settings.rtspPort}/${stream}`;
+  const stream = streamOverride ?? cam.streamPath;
+  return `rtsp://${u}:${p}@${cam.ip}:${cam.rtspPort}/${stream}`;
 }
 
 export function getStorageDirs(settings = loadSettings()): {

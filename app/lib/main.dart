@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'screens/ai_screen.dart';
 import 'screens/live_screen.dart';
+import 'screens/mosaic_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/timeline_screen.dart';
 import 'services/hub_api.dart';
@@ -46,24 +47,37 @@ class _C200VisionAppState extends State<C200VisionApp> {
         animation: _api,
         builder: (context, _) {
           final isWide = MediaQuery.of(context).size.width >= 900;
-          final titles = const ['Ao Vivo', 'Linha do Tempo', 'Resumo IA', 'Configurações'];
-          final pages = [
-            LiveScreen(
-              api: _api,
-              onOpenSettings: () => setState(() => _tab = 3),
-              onOpenAi: () => setState(() => _tab = 2),
-            ),
-            TimelineScreen(api: _api),
-            AiScreen(api: _api, onOpenSettings: () => setState(() => _tab = 3)),
-            SettingsScreen(api: _api),
+          final titles = [
+            'Mosaico',
+            _api.activeCamera.name,
+            'Linha do Tempo',
+            'Resumo IA',
+            'Configurações',
           ];
 
           void selectTab(int index) {
             setState(() => _tab = index);
-            if (index == 1) {
-              _api.fetchTimeline();
-            }
+            if (index == 0) _api.fetchCameras();
+            if (index == 2) _api.fetchTimeline();
           }
+
+          final pages = [
+            MosaicScreen(
+              api: _api,
+              onEnterCamera: (camId) async {
+                await _api.selectCamera(camId);
+                setState(() => _tab = 1);
+              },
+            ),
+            LiveScreen(
+              api: _api,
+              onOpenSettings: () => setState(() => _tab = 4),
+              onOpenAi: () => setState(() => _tab = 3),
+            ),
+            TimelineScreen(api: _api),
+            AiScreen(api: _api, onOpenSettings: () => setState(() => _tab = 4)),
+            SettingsScreen(api: _api),
+          ];
 
           return Scaffold(
             appBar: AppBar(
@@ -133,6 +147,11 @@ class _C200VisionAppState extends State<C200VisionApp> {
                         labelType: NavigationRailLabelType.all,
                         destinations: const [
                           NavigationRailDestination(
+                            icon: Icon(Icons.grid_view_outlined),
+                            selectedIcon: Icon(Icons.grid_view_rounded),
+                            label: Text('Mosaico'),
+                          ),
+                          NavigationRailDestination(
                             icon: Icon(Icons.videocam_outlined),
                             selectedIcon: Icon(Icons.videocam_rounded),
                             label: Text('Ao Vivo'),
@@ -171,6 +190,11 @@ class _C200VisionAppState extends State<C200VisionApp> {
                     selectedIndex: _tab,
                     onDestinationSelected: selectTab,
                     destinations: const [
+                      NavigationDestination(
+                        icon: Icon(Icons.grid_view_outlined),
+                        selectedIcon: Icon(Icons.grid_view_rounded),
+                        label: 'Mosaico',
+                      ),
                       NavigationDestination(
                         icon: Icon(Icons.videocam_outlined),
                         selectedIcon: Icon(Icons.videocam_rounded),

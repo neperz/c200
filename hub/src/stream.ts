@@ -2,18 +2,23 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Response } from 'express';
-import { getRtspUrl, getStorageDirs } from './config.js';
+import { getCameraById, getRtspUrl, getStorageDirs, loadSettings } from './config.js';
 
 const SOI = Buffer.from([0xff, 0xd8]);
 const EOI = Buffer.from([0xff, 0xd9]);
 
-class LiveStreamHub {
+class CameraStreamInstance {
   private proc: ChildProcess | null = null;
   private clients = new Set<Response>();
   private lastFrame: Buffer | null = null;
   private lastFrameAt = 0;
   private idleTimer: NodeJS.Timeout | null = null;
   private buffer = Buffer.alloc(0);
+
+  constructor(
+    private readonly cameraId: string,
+    private readonly quality: 'full' | 'mosaic' = 'full',
+  ) {}
 
   public getStatus() {
     return {
@@ -65,7 +70,15 @@ class LiveStreamHub {
 
   public ensureRunning() {
     if (this.proc) return;
-    const rtspUrl = getRtspUrl();
+    const settings = loadSettings();
+    const rtspUrl = getRtspUrl(
+      settings,
+      this.quality === 'mosaic' ? 'stream2' : undefined,
+      this.cameraId,
+    );
+    const vf = this.quality === 'mosaic' ? 'fps=6,scale=480:-1' : 'fps=12,scale=960:-1';
+    const qv = this.quality === 'mosaic' ? '8' : '6';
+
     const args = [
       '-hide_banner',
       '-loglevel',
@@ -79,9 +92,9 @@ class LiveStreamHub {
       '-i',
       rtspUrl,
       '-vf',
-      'fps=12,scale=960:-1',
+      vf,
       '-q:v',
-      '6',
+      qv,
       '-f',
       'image2pipe',
       '-vcodec',
@@ -95,7 +108,6 @@ class LiveStreamHub {
 
     proc.stdout.on('data', (chunk: Buffer) => {
       this.buffer = Buffer.concat([this.buffer, chunk]);
-      // Prevent runaway buffer
       if (this.buffer.length > 2 * 1024 * 1024) {
         this.buffer = this.buffer.subarray(this.buffer.length - 512 * 1024);
       }
@@ -137,6 +149,14 @@ class LiveStreamHub {
     }
   }
 
+  public stop() {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    if (this.proc) {
+      this.proc.kill('SIGTERM');
+      this.proc = null;
+    }
+  }
+
   private scheduleStop() {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {
@@ -151,7 +171,7 @@ class LiveStreamHub {
     if (this.lastFrame && Date.now() - this.lastFrameAt < 3000) {
       return this.lastFrame;
     }
-    const rtspUrl = getRtspUrl();
+    const rtspUrl = getRtspUrl(loadSettings(), undefined, this.cameraId);
     return new Promise<Buffer>((resolve, reject) => {
       const chunks: Buffer[] = [];
       const proc = spawn(
@@ -201,15 +221,69 @@ class LiveStreamHub {
       });
     });
   }
+}
 
-  public async captureAndSaveSnapshot(): Promise<{
+class LiveStreamHub {
+  private streams = new Map<string, CameraStreamInstance>();
+
+  private getInstance(cameraId?: string, quality: 'full' | 'mosaic' = 'full'): CameraStreamInstance {
+    const cam = getCameraById(cameraId);
+    const key = `${cam.id}::${quality}`;
+    let inst = this.streams.get(key);
+    if (!inst) {
+      inst = new CameraStreamInstance(cam.id, quality);
+      this.streams.set(key, inst);
+    }
+    return inst;
+  }
+
+  public getStatus(cameraId?: string) {
+    const cam = getCameraById(cameraId);
+    const full = this.streams.get(`${cam.id}::full`)?.getStatus();
+    const mosaic = this.streams.get(`${cam.id}::mosaic`)?.getStatus();
+    return {
+      streaming: Boolean(full?.streaming || mosaic?.streaming),
+      viewers: (full?.viewers ?? 0) + (mosaic?.viewers ?? 0),
+      hasFrame: Boolean(full?.hasFrame || mosaic?.hasFrame),
+      lastFrameAgeMs: full?.lastFrameAgeMs ?? mosaic?.lastFrameAgeMs ?? null,
+    };
+  }
+
+  public addClient(res: Response, cameraId?: string, quality: 'full' | 'mosaic' = 'full') {
+    this.getInstance(cameraId, quality).addClient(res);
+  }
+
+  public restart(cameraId?: string) {
+    if (cameraId) {
+      this.streams.get(`${cameraId}::full`)?.restart();
+      this.streams.get(`${cameraId}::mosaic`)?.restart();
+      return;
+    }
+    for (const inst of this.streams.values()) {
+      inst.restart();
+    }
+  }
+
+  public stopCamera(cameraId: string) {
+    this.streams.get(`${cameraId}::full`)?.stop();
+    this.streams.get(`${cameraId}::mosaic`)?.stop();
+    this.streams.delete(`${cameraId}::full`);
+    this.streams.delete(`${cameraId}::mosaic`);
+  }
+
+  public async getSnapshotBuffer(cameraId?: string): Promise<Buffer> {
+    return this.getInstance(cameraId, 'full').getSnapshotBuffer();
+  }
+
+  public async captureAndSaveSnapshot(cameraId?: string): Promise<{
     id: string;
     filename: string;
     filePath: string;
     timestamp: string;
     sizeBytes: number;
   }> {
-    const buf = await this.getSnapshotBuffer();
+    const cam = getCameraById(cameraId);
+    const buf = await this.getSnapshotBuffer(cam.id);
     const now = new Date();
     const dateStr = now.toISOString().slice(0, 10);
     const timeStr = now
@@ -219,7 +293,8 @@ class LiveStreamHub {
     const { snapshotsDir } = getStorageDirs();
     const dayDir = path.join(snapshotsDir, dateStr);
     fs.mkdirSync(dayDir, { recursive: true });
-    const filename = `snap_${timeStr}_${now.getMilliseconds().toString().padStart(3, '0')}.jpg`;
+    const safeCam = cam.id.replace(/[^a-zA-Z0-9_-]/g, '');
+    const filename = `snap_${safeCam}_${timeStr}_${now.getMilliseconds().toString().padStart(3, '0')}.jpg`;
     const filePath = path.join(dayDir, filename);
     fs.writeFileSync(filePath, buf);
     const id = `snap__${dateStr}__${filename}`;

@@ -17,6 +17,8 @@ class HubApi extends ChangeNotifier {
   HubSettingsModel _settings = HubSettingsModel();
   List<TimelineItem> _timeline = [];
   List<PtzPreset> _presets = [];
+  List<CameraInfo> _cameras = [];
+  String _activeCameraId = 'cam-1';
   List<StorageDestination> _storageDestinations = [];
   String _activeStorageBaseDir = '';
   bool _loadingTimeline = false;
@@ -28,6 +30,21 @@ class HubApi extends ChangeNotifier {
   HubSettingsModel get settings => _settings;
   List<TimelineItem> get timeline => _timeline;
   List<PtzPreset> get presets => _presets;
+  List<CameraInfo> get cameras => _cameras;
+  String get activeCameraId => _activeCameraId;
+  CameraInfo get activeCamera {
+    if (_cameras.isEmpty) {
+      return CameraInfo(
+        id: 'cam-1',
+        name: _status.cameraName,
+        ip: _status.cameraIp,
+        mjpegUrl: '/api/live/mjpeg',
+        mosaicUrl: '/api/live/mjpeg?quality=mosaic',
+        snapshotUrl: '/api/snapshot',
+      );
+    }
+    return _cameras.firstWhere((c) => c.id == _activeCameraId, orElse: () => _cameras.first);
+  }
   List<StorageDestination> get storageDestinations => _storageDestinations;
   String get activeStorageBaseDir => _activeStorageBaseDir;
   bool get loadingTimeline => _loadingTimeline;
@@ -59,8 +76,12 @@ class HubApi extends ChangeNotifier {
     return '$base$path';
   }
 
-  String get liveMjpegUrl => resolveUrl('/api/live/mjpeg');
-  String get liveSnapshotUrl => resolveUrl('/api/snapshot');
+  String get liveMjpegUrl => resolveUrl(activeCamera.mjpegUrl);
+  String get liveSnapshotUrl => resolveUrl(activeCamera.snapshotUrl);
+
+  String mjpegUrlFor(CameraInfo cam, {bool mosaic = false}) =>
+      resolveUrl(mosaic ? cam.mosaicUrl : cam.mjpegUrl);
+  String snapshotUrlFor(CameraInfo cam) => resolveUrl(cam.snapshotUrl);
 
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
@@ -88,6 +109,8 @@ class HubApi extends ChangeNotifier {
     await prefs.setBool(_demoPrefKey, value);
     if (value) {
       _status = HubStatus.demo();
+      _cameras = _buildDemoCameras();
+      _activeCameraId = _cameras.first.id;
       _timeline = _buildDemoTimeline();
       _presets = _buildDemoPresets();
       notifyListeners();
@@ -99,6 +122,8 @@ class HubApi extends ChangeNotifier {
   Future<void> refreshAll() async {
     if (_forceDemo) {
       _status = HubStatus.demo();
+      _cameras = _buildDemoCameras();
+      _activeCameraId = _cameras.first.id;
       _timeline = _buildDemoTimeline();
       _presets = _buildDemoPresets();
       notifyListeners();
@@ -108,16 +133,117 @@ class HubApi extends ChangeNotifier {
     await fetchStatus();
     if (_status.online) {
       await Future.wait([
+        fetchCameras(),
         fetchSettings(),
         fetchTimeline(),
         fetchPresets(),
         fetchStorageDestinations(),
       ]);
     } else {
+      _cameras = _buildDemoCameras();
+      _activeCameraId = _cameras.first.id;
       _timeline = _buildDemoTimeline();
       _presets = _buildDemoPresets();
       notifyListeners();
     }
+  }
+
+  Future<void> selectCamera(String cameraId) async {
+    if (_activeCameraId == cameraId) return;
+    _activeCameraId = cameraId;
+    notifyListeners();
+    await fetchPresets();
+  }
+
+  Future<void> fetchCameras() async {
+    if (isDemoMode) {
+      _cameras = _buildDemoCameras();
+      notifyListeners();
+      return;
+    }
+    try {
+      final resp = await http
+          .get(Uri.parse(resolveUrl('/api/cameras')))
+          .timeout(const Duration(seconds: 5));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        final list = (data['cameras'] as List? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(CameraInfo.fromJson)
+            .toList();
+        if (list.isNotEmpty) {
+          _cameras = list;
+          if (!_cameras.any((c) => c.id == _activeCameraId)) {
+            _activeCameraId = _cameras.first.id;
+          }
+          notifyListeners();
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> addCamera({
+    required String name,
+    required String ip,
+    String streamPath = 'stream2',
+    String? user,
+    String? pass,
+  }) async {
+    if (isDemoMode) {
+      final id = 'demo-${DateTime.now().millisecondsSinceEpoch}';
+      _cameras = [
+        ..._cameras,
+        CameraInfo(
+          id: id,
+          name: name,
+          ip: ip,
+          streamPath: streamPath,
+          mjpegUrl: '',
+          mosaicUrl: '',
+          snapshotUrl: '',
+        ),
+      ];
+      notifyListeners();
+      return true;
+    }
+    final resp = await http
+        .post(
+          Uri.parse(resolveUrl('/api/cameras')),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'name': name,
+            'ip': ip,
+            'streamPath': streamPath,
+            if (user != null && user.isNotEmpty) 'user': user,
+            if (pass != null && pass.isNotEmpty) 'pass': pass,
+          }),
+        )
+        .timeout(const Duration(seconds: 8));
+    if (resp.statusCode == 200) {
+      await fetchCameras();
+      return true;
+    }
+    return false;
+  }
+
+  Future<bool> deleteCamera(String cameraId) async {
+    if (_cameras.length <= 1) return false;
+    if (isDemoMode) {
+      _cameras = _cameras.where((c) => c.id != cameraId).toList();
+      if (_activeCameraId == cameraId && _cameras.isNotEmpty) {
+        _activeCameraId = _cameras.first.id;
+      }
+      notifyListeners();
+      return true;
+    }
+    final resp = await http
+        .delete(Uri.parse(resolveUrl('/api/cameras/${Uri.encodeComponent(cameraId)}')))
+        .timeout(const Duration(seconds: 6));
+    if (resp.statusCode == 200) {
+      await fetchCameras();
+      return true;
+    }
+    return false;
   }
 
   Future<bool> fetchStatus() async {
@@ -206,19 +332,36 @@ class HubApi extends ChangeNotifier {
         .post(
           Uri.parse(resolveUrl('/api/ptz/move')),
           headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({'pan': pan, 'tilt': tilt, 'durationMs': durationMs}),
+          body: jsonEncode({
+            'pan': pan,
+            'tilt': tilt,
+            'durationMs': durationMs,
+            'cameraId': _activeCameraId,
+          }),
         )
         .timeout(const Duration(seconds: 5));
   }
 
   Future<void> stopPtz() async {
     if (isDemoMode) return;
-    await http.post(Uri.parse(resolveUrl('/api/ptz/stop'))).timeout(const Duration(seconds: 4));
+    await http
+        .post(
+          Uri.parse(resolveUrl('/api/ptz/stop')),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'cameraId': _activeCameraId}),
+        )
+        .timeout(const Duration(seconds: 4));
   }
 
   Future<void> gotoHome() async {
     if (isDemoMode) return;
-    await http.post(Uri.parse(resolveUrl('/api/ptz/home'))).timeout(const Duration(seconds: 5));
+    await http
+        .post(
+          Uri.parse(resolveUrl('/api/ptz/home')),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'cameraId': _activeCameraId}),
+        )
+        .timeout(const Duration(seconds: 5));
   }
 
   Future<void> fetchPresets() async {
@@ -229,7 +372,7 @@ class HubApi extends ChangeNotifier {
     }
     try {
       final resp = await http
-          .get(Uri.parse(resolveUrl('/api/ptz/presets')))
+          .get(Uri.parse(resolveUrl('/api/ptz/presets?cameraId=${Uri.encodeComponent(_activeCameraId)}')))
           .timeout(const Duration(seconds: 5));
       if (resp.statusCode == 200) {
         final data = jsonDecode(resp.body) as Map<String, dynamic>;
@@ -246,7 +389,11 @@ class HubApi extends ChangeNotifier {
   Future<void> gotoPreset(String token) async {
     if (isDemoMode) return;
     await http
-        .post(Uri.parse(resolveUrl('/api/ptz/presets/${Uri.encodeComponent(token)}/goto')))
+        .post(
+          Uri.parse(resolveUrl('/api/ptz/presets/${Uri.encodeComponent(token)}/goto')),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'cameraId': _activeCameraId}),
+        )
         .timeout(const Duration(seconds: 5));
   }
 
@@ -260,13 +407,14 @@ class HubApi extends ChangeNotifier {
         .post(
           Uri.parse(resolveUrl('/api/ptz/presets')),
           headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({'name': name}),
+          body: jsonEncode({'name': name, 'cameraId': _activeCameraId}),
         )
         .timeout(const Duration(seconds: 6));
     await fetchPresets();
   }
 
-  Future<TimelineItem?> captureSnapshot() async {
+  Future<TimelineItem?> captureSnapshot({String? cameraId}) async {
+    final targetCam = cameraId ?? _activeCameraId;
     if (isDemoMode) {
       final now = DateTime.now();
       final demoItem = TimelineItem(
@@ -285,7 +433,11 @@ class HubApi extends ChangeNotifier {
       return demoItem;
     }
     final resp = await http
-        .post(Uri.parse(resolveUrl('/api/snapshots')))
+        .post(
+          Uri.parse(resolveUrl('/api/snapshots')),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'cameraId': targetCam}),
+        )
         .timeout(const Duration(seconds: 12));
     if (resp.statusCode == 200) {
       final data = jsonDecode(resp.body) as Map<String, dynamic>;
@@ -523,6 +675,45 @@ class HubApi extends ChangeNotifier {
 
   static String _dateStr(DateTime dt) =>
       '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+
+  List<CameraInfo> _buildDemoCameras() => const [
+        CameraInfo(
+          id: 'demo-1',
+          name: 'Tapo C200 • Sala',
+          ip: '192.168.15.113',
+          mjpegUrl: '',
+          mosaicUrl: '',
+          snapshotUrl: '',
+          streaming: true,
+        ),
+        CameraInfo(
+          id: 'demo-2',
+          name: 'Entrada Principal',
+          ip: '192.168.15.114',
+          mjpegUrl: '',
+          mosaicUrl: '',
+          snapshotUrl: '',
+          streaming: true,
+        ),
+        CameraInfo(
+          id: 'demo-3',
+          name: 'Garagem',
+          ip: '192.168.15.115',
+          mjpegUrl: '',
+          mosaicUrl: '',
+          snapshotUrl: '',
+          streaming: true,
+        ),
+        CameraInfo(
+          id: 'demo-4',
+          name: 'Quintal',
+          ip: '192.168.15.116',
+          mjpegUrl: '',
+          mosaicUrl: '',
+          snapshotUrl: '',
+          streaming: true,
+        ),
+      ];
 
   List<PtzPreset> _buildDemoPresets() => const [
         PtzPreset(token: '1', name: 'Entrada'),

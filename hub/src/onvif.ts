@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { loadSettings, resolveCameraCredentials } from './config.js';
+import { getCameraById, loadSettings, resolveCameraCredentials } from './config.js';
 
 const PROFILE_TOKEN = 'profile_1';
 
@@ -30,9 +30,10 @@ function escapeXml(str: string): string {
     .replace(/'/g, '&apos;');
 }
 
-async function soapRequest(bodyXml: string): Promise<string> {
+async function soapRequest(bodyXml: string, cameraId?: string): Promise<string> {
   const settings = loadSettings();
-  const { user, pass } = resolveCameraCredentials(settings);
+  const cam = getCameraById(cameraId, settings);
+  const { user, pass } = resolveCameraCredentials(settings, cam);
   if (!user || !pass) {
     throw new Error('Credenciais da câmera não encontradas (verifique c200.key ou Configurações).');
   }
@@ -43,7 +44,7 @@ async function soapRequest(bodyXml: string): Promise<string> {
   <s:Body>${bodyXml}</s:Body>
 </s:Envelope>`;
 
-  const url = `http://${settings.cameraIp}:${settings.onvifPort}/onvif/service`;
+  const url = `http://${cam.ip}:${cam.onvifPort}/onvif/service`;
   const resp = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/soap+xml; charset=utf-8' },
@@ -58,7 +59,12 @@ async function soapRequest(bodyXml: string): Promise<string> {
   return text;
 }
 
-export async function ptzContinuousMove(pan: number, tilt: number, durationMs = 450): Promise<void> {
+export async function ptzContinuousMove(
+  pan: number,
+  tilt: number,
+  durationMs = 450,
+  cameraId?: string,
+): Promise<void> {
   const clampedPan = Math.max(-1, Math.min(1, pan));
   const clampedTilt = Math.max(-1, Math.min(1, tilt));
 
@@ -69,29 +75,29 @@ export async function ptzContinuousMove(pan: number, tilt: number, durationMs = 
     </Velocity>
   </ContinuousMove>`;
 
-  await soapRequest(body);
+  await soapRequest(body, cameraId);
 
   if (durationMs > 0) {
     setTimeout(() => {
-      ptzStop().catch(() => {});
+      ptzStop(cameraId).catch(() => {});
     }, durationMs);
   }
 }
 
-export async function ptzStop(): Promise<void> {
+export async function ptzStop(cameraId?: string): Promise<void> {
   const body = `<Stop xmlns="http://www.onvif.org/ver20/ptz/wsdl">
     <ProfileToken>${PROFILE_TOKEN}</ProfileToken>
     <PanTilt>true</PanTilt>
     <Zoom>true</Zoom>
   </Stop>`;
-  await soapRequest(body);
+  await soapRequest(body, cameraId);
 }
 
-export async function ptzGotoHome(): Promise<void> {
+export async function ptzGotoHome(cameraId?: string): Promise<void> {
   const body = `<GotoHomePosition xmlns="http://www.onvif.org/ver20/ptz/wsdl">
     <ProfileToken>${PROFILE_TOKEN}</ProfileToken>
   </GotoHomePosition>`;
-  await soapRequest(body);
+  await soapRequest(body, cameraId);
 }
 
 export interface PtzPreset {
@@ -99,11 +105,11 @@ export interface PtzPreset {
   name: string;
 }
 
-export async function ptzGetPresets(): Promise<PtzPreset[]> {
+export async function ptzGetPresets(cameraId?: string): Promise<PtzPreset[]> {
   const body = `<GetPresets xmlns="http://www.onvif.org/ver20/ptz/wsdl">
     <ProfileToken>${PROFILE_TOKEN}</ProfileToken>
   </GetPresets>`;
-  const xml = await soapRequest(body);
+  const xml = await soapRequest(body, cameraId);
   const presets: PtzPreset[] = [];
   const regex = /<[^:>]*:?Preset[^>]*token="([^"]+)"[^>]*>([\s\S]*?)<\/[^:>]*:?Preset>/g;
   let match: RegExpExecArray | null;
@@ -116,27 +122,29 @@ export async function ptzGetPresets(): Promise<PtzPreset[]> {
   return presets;
 }
 
-export async function ptzGotoPreset(token: string): Promise<void> {
+export async function ptzGotoPreset(token: string, cameraId?: string): Promise<void> {
   const body = `<GotoPreset xmlns="http://www.onvif.org/ver20/ptz/wsdl">
     <ProfileToken>${PROFILE_TOKEN}</ProfileToken>
     <PresetToken>${escapeXml(token)}</PresetToken>
   </GotoPreset>`;
-  await soapRequest(body);
+  await soapRequest(body, cameraId);
 }
 
-export async function ptzSetPreset(name: string): Promise<string> {
+export async function ptzSetPreset(name: string, cameraId?: string): Promise<string> {
   const body = `<SetPreset xmlns="http://www.onvif.org/ver20/ptz/wsdl">
     <ProfileToken>${PROFILE_TOKEN}</ProfileToken>
     <PresetName>${escapeXml(name)}</PresetName>
   </SetPreset>`;
-  const xml = await soapRequest(body);
+  const xml = await soapRequest(body, cameraId);
   const match = /<[^:>]*:?PresetToken[^>]*>([^<]+)<\/[^:>]*:?PresetToken>/.exec(xml);
   return match?.[1] ?? 'ok';
 }
 
-export async function testOnvifConnection(): Promise<{ ok: boolean; profilesCount: number; error?: string }> {
+export async function testOnvifConnection(
+  cameraId?: string,
+): Promise<{ ok: boolean; profilesCount: number; error?: string }> {
   try {
-    const xml = await soapRequest('<GetProfiles xmlns="http://www.onvif.org/ver10/media/wsdl"/>');
+    const xml = await soapRequest('<GetProfiles xmlns="http://www.onvif.org/ver10/media/wsdl"/>', cameraId);
     const matches = xml.match(/token="profile_\d+"/g) ?? [];
     return { ok: true, profilesCount: matches.length || 1 };
   } catch (err) {

@@ -111,6 +111,49 @@ class TimelineItem {
       );
 }
 
+class CameraInfo {
+  final String id;
+  final String name;
+  final String ip;
+  final int rtspPort;
+  final int onvifPort;
+  final String streamPath;
+  final String mjpegUrl;
+  final String mosaicUrl;
+  final String snapshotUrl;
+  final bool streaming;
+
+  const CameraInfo({
+    required this.id,
+    required this.name,
+    required this.ip,
+    this.rtspPort = 554,
+    this.onvifPort = 2020,
+    this.streamPath = 'stream2',
+    required this.mjpegUrl,
+    required this.mosaicUrl,
+    required this.snapshotUrl,
+    this.streaming = false,
+  });
+
+  factory CameraInfo.fromJson(Map<String, dynamic> j) {
+    final id = (j['id'] ?? 'cam-1').toString();
+    final stream = j['stream'] as Map<String, dynamic>? ?? const {};
+    return CameraInfo(
+      id: id,
+      name: (j['name'] ?? 'Tapo C200').toString(),
+      ip: (j['ip'] ?? '192.168.15.113').toString(),
+      rtspPort: (j['rtspPort'] as num? ?? 554).toInt(),
+      onvifPort: (j['onvifPort'] as num? ?? 2020).toInt(),
+      streamPath: (j['streamPath'] ?? 'stream2').toString(),
+      mjpegUrl: (j['mjpegUrl'] ?? '/api/cameras/$id/mjpeg').toString(),
+      mosaicUrl: (j['mosaicUrl'] ?? '/api/cameras/$id/mjpeg?quality=mosaic').toString(),
+      snapshotUrl: (j['snapshotUrl'] ?? '/api/cameras/$id/snapshot').toString(),
+      streaming: stream['streaming'] == true,
+    );
+  }
+}
+
 class PtzPreset {
   final String token;
   final String name;
