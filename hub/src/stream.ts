@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Response } from 'express';
-import { getRtspUrl, SNAPSHOTS_DIR } from './config.js';
+import { getRtspUrl, getStorageDirs } from './config.js';
 
 const SOI = Buffer.from([0xff, 0xd8]);
 const EOI = Buffer.from([0xff, 0xd9]);
@@ -216,7 +216,8 @@ class LiveStreamHub {
       .toTimeString()
       .slice(0, 8)
       .replace(/:/g, '-');
-    const dayDir = path.join(SNAPSHOTS_DIR, dateStr);
+    const { snapshotsDir } = getStorageDirs();
+    const dayDir = path.join(snapshotsDir, dateStr);
     fs.mkdirSync(dayDir, { recursive: true });
     const filename = `snap_${timeStr}_${now.getMilliseconds().toString().padStart(3, '0')}.jpg`;
     const filePath = path.join(dayDir, filename);

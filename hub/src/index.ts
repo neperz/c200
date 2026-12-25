@@ -3,14 +3,13 @@ import path from 'node:path';
 import express from 'express';
 import cors from 'cors';
 import {
+  detectStorageDestinations,
   getLanIp,
   getPublicSettings,
+  getStorageDirs,
   HUB_ROOT,
   loadSettings,
-  RECORDINGS_DIR,
   saveSettings,
-  SNAPSHOTS_DIR,
-  THUMBS_DIR,
 } from './config.js';
 import {
   ptzContinuousMove,
@@ -195,7 +194,8 @@ app.delete('/api/timeline/:id', (req, res) => {
 // Media streaming with Range support
 app.get('/api/media/video/:filename', (req, res) => {
   const filename = path.basename(req.params.filename);
-  const filePath = path.join(RECORDINGS_DIR, filename);
+  const { recordingsDir } = getStorageDirs();
+  const filePath = path.join(recordingsDir, filename);
   if (!fs.existsSync(filePath)) return res.status(404).end();
 
   const stat = fs.statSync(filePath);
@@ -222,7 +222,8 @@ app.get('/api/media/video/:filename', (req, res) => {
 
 app.get('/api/media/thumb/:filename', (req, res) => {
   const filename = path.basename(req.params.filename);
-  const filePath = path.join(THUMBS_DIR, filename);
+  const { thumbsDir } = getStorageDirs();
+  const filePath = path.join(thumbsDir, filename);
   if (!fs.existsSync(filePath)) return res.status(404).end();
   res.sendFile(filePath);
 });
@@ -230,9 +231,18 @@ app.get('/api/media/thumb/:filename', (req, res) => {
 app.get('/api/media/snapshot/:day/:filename', (req, res) => {
   const day = path.basename(req.params.day);
   const filename = path.basename(req.params.filename);
-  const filePath = path.join(SNAPSHOTS_DIR, day, filename);
+  const { snapshotsDir } = getStorageDirs();
+  const filePath = path.join(snapshotsDir, day, filename);
   if (!fs.existsSync(filePath)) return res.status(404).end();
   res.sendFile(filePath);
+});
+
+app.get('/api/storage/destinations', (_req, res) => {
+  res.json({
+    ok: true,
+    destinations: detectStorageDestinations(),
+    activeBaseDir: getStorageDirs().baseDir,
+  });
 });
 
 // AI Video Summary
@@ -292,6 +302,8 @@ app.put('/api/settings', (req, res) => {
     'segmentSeconds',
     'retentionDays',
     'maxStorageGb',
+    'storageMode',
+    'storagePath',
     'geminiApiKey',
     'geminiModel',
     'whatsappDefaultNumber',
@@ -304,7 +316,9 @@ app.put('/api/settings', (req, res) => {
   ];
 
   for (const key of allowedKeys) {
-    if (body[key] !== undefined && body[key] !== '') {
+    if (key === 'storagePath' && typeof body[key] === 'string') {
+      patch[key] = body[key];
+    } else if (body[key] !== undefined && body[key] !== '') {
       patch[key] = body[key];
     } else if (typeof body[key] === 'boolean' || typeof body[key] === 'number') {
       patch[key] = body[key];
@@ -318,7 +332,8 @@ app.put('/api/settings', (req, res) => {
     prev.cameraIp !== next.cameraIp ||
     prev.streamPath !== next.streamPath ||
     prev.cameraUser !== next.cameraUser ||
-    prev.cameraPass !== next.cameraPass
+    prev.cameraPass !== next.cameraPass ||
+    prev.storagePath !== next.storagePath
   ) {
     liveStreamHub.restart();
     storageRecorder.restart();

@@ -3,11 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   getRtspUrl,
+  getStorageDirs,
   loadSettings,
-  RECORDINGS_DIR,
-  SNAPSHOTS_DIR,
   SUMMARIES_FILE,
-  THUMBS_DIR,
 } from './config.js';
 
 export interface AiSummaryRecord {
@@ -54,11 +52,9 @@ class StorageRecorder {
     if (!settings.recordingEnabled) return;
 
     this.isStopping = false;
-    const todayDir = path.join(RECORDINGS_DIR, this.todayFolder());
-    fs.mkdirSync(todayDir, { recursive: true });
-
+    const { recordingsDir } = getStorageDirs(settings);
     const rtspUrl = getRtspUrl(settings);
-    const outPattern = path.join(RECORDINGS_DIR, '%Y-%m-%d_%H-%M-%S.mp4');
+    const outPattern = path.join(recordingsDir, '%Y-%m-%d_%H-%M-%S.mp4');
 
     const args = [
       '-hide_banner',
@@ -131,9 +127,10 @@ class StorageRecorder {
   }
 
   public async generateMissingThumbnails(): Promise<void> {
-    if (!fs.existsSync(RECORDINGS_DIR)) return;
+    const { recordingsDir, thumbsDir } = getStorageDirs();
+    if (!fs.existsSync(recordingsDir)) return;
     const files = fs
-      .readdirSync(RECORDINGS_DIR)
+      .readdirSync(recordingsDir)
       .filter((f) => f.endsWith('.mp4'))
       .sort()
       .reverse();
@@ -141,11 +138,11 @@ class StorageRecorder {
     // Skip the most recent file if currently being written (mtime < 5s)
     const now = Date.now();
     for (const file of files.slice(0, 60)) {
-      const fullPath = path.join(RECORDINGS_DIR, file);
+      const fullPath = path.join(recordingsDir, file);
       const stat = fs.statSync(fullPath);
       if (now - stat.mtimeMs < 5000 || stat.size < 10_000) continue;
 
-      const thumbPath = path.join(THUMBS_DIR, file.replace(/\.mp4$/, '.jpg'));
+      const thumbPath = path.join(thumbsDir, file.replace(/\.mp4$/, '.jpg'));
       if (fs.existsSync(thumbPath)) continue;
 
       await new Promise<void>((resolve) => {
@@ -177,15 +174,16 @@ class StorageRecorder {
 
   public enforceRetention(): void {
     const settings = loadSettings();
+    const { recordingsDir, thumbsDir } = getStorageDirs(settings);
     const maxBytes = settings.maxStorageGb * 1024 * 1024 * 1024;
     const cutoffMs = Date.now() - settings.retentionDays * 24 * 60 * 60 * 1000;
 
-    if (!fs.existsSync(RECORDINGS_DIR)) return;
+    if (!fs.existsSync(recordingsDir)) return;
     const entries = fs
-      .readdirSync(RECORDINGS_DIR)
+      .readdirSync(recordingsDir)
       .filter((f) => f.endsWith('.mp4'))
       .map((f) => {
-        const p = path.join(RECORDINGS_DIR, f);
+        const p = path.join(recordingsDir, f);
         const st = fs.statSync(p);
         return { name: f, path: p, size: st.size, mtimeMs: st.mtimeMs };
       })
@@ -196,7 +194,7 @@ class StorageRecorder {
       if (entry.mtimeMs < cutoffMs || total > maxBytes) {
         try {
           fs.unlinkSync(entry.path);
-          const thumb = path.join(THUMBS_DIR, entry.name.replace(/\.mp4$/, '.jpg'));
+          const thumb = path.join(thumbsDir, entry.name.replace(/\.mp4$/, '.jpg'));
           if (fs.existsSync(thumb)) fs.unlinkSync(thumb);
           total -= entry.size;
         } catch {
@@ -210,12 +208,14 @@ class StorageRecorder {
     let totalBytes = 0;
     let videoCount = 0;
     let snapshotCount = 0;
+    const settings = loadSettings();
+    const { recordingsDir, snapshotsDir } = getStorageDirs(settings);
 
-    if (fs.existsSync(RECORDINGS_DIR)) {
-      for (const f of fs.readdirSync(RECORDINGS_DIR)) {
+    if (fs.existsSync(recordingsDir)) {
+      for (const f of fs.readdirSync(recordingsDir)) {
         if (!f.endsWith('.mp4')) continue;
         try {
-          totalBytes += fs.statSync(path.join(RECORDINGS_DIR, f)).size;
+          totalBytes += fs.statSync(path.join(recordingsDir, f)).size;
           videoCount++;
         } catch {
           // ignore
@@ -223,9 +223,9 @@ class StorageRecorder {
       }
     }
 
-    if (fs.existsSync(SNAPSHOTS_DIR)) {
-      for (const day of fs.readdirSync(SNAPSHOTS_DIR)) {
-        const dayPath = path.join(SNAPSHOTS_DIR, day);
+    if (fs.existsSync(snapshotsDir)) {
+      for (const day of fs.readdirSync(snapshotsDir)) {
+        const dayPath = path.join(snapshotsDir, day);
         if (!fs.statSync(dayPath).isDirectory()) continue;
         for (const f of fs.readdirSync(dayPath)) {
           if (!f.endsWith('.jpg')) continue;
@@ -239,7 +239,6 @@ class StorageRecorder {
       }
     }
 
-    const settings = loadSettings();
     return {
       totalBytes,
       maxBytes: settings.maxStorageGb * 1024 * 1024 * 1024,
@@ -268,14 +267,15 @@ class StorageRecorder {
   public listTimeline(limit = 200): TimelineItem[] {
     const summaries = this.loadSummaries();
     const settings = loadSettings();
+    const { recordingsDir, snapshotsDir, thumbsDir } = getStorageDirs(settings);
     const items: TimelineItem[] = [];
     const now = Date.now();
 
     // Videos
-    if (fs.existsSync(RECORDINGS_DIR)) {
-      for (const f of fs.readdirSync(RECORDINGS_DIR)) {
+    if (fs.existsSync(recordingsDir)) {
+      for (const f of fs.readdirSync(recordingsDir)) {
         if (!f.endsWith('.mp4')) continue;
-        const fullPath = path.join(RECORDINGS_DIR, f);
+        const fullPath = path.join(recordingsDir, f);
         const st = fs.statSync(fullPath);
         // Skip actively-written file if too small or modified in last 2s
         if (st.size < 10_000 || now - st.mtimeMs < 2000) continue;
@@ -288,7 +288,7 @@ class StorageRecorder {
 
         const id = `vid__${f}`;
         const thumbName = f.replace(/\.mp4$/, '.jpg');
-        const hasThumb = fs.existsSync(path.join(THUMBS_DIR, thumbName));
+        const hasThumb = fs.existsSync(path.join(thumbsDir, thumbName));
 
         items.push({
           id,
@@ -306,9 +306,9 @@ class StorageRecorder {
     }
 
     // Snapshots
-    if (fs.existsSync(SNAPSHOTS_DIR)) {
-      for (const day of fs.readdirSync(SNAPSHOTS_DIR)) {
-        const dayPath = path.join(SNAPSHOTS_DIR, day);
+    if (fs.existsSync(snapshotsDir)) {
+      for (const day of fs.readdirSync(snapshotsDir)) {
+        const dayPath = path.join(snapshotsDir, day);
         if (!fs.statSync(dayPath).isDirectory()) continue;
         for (const f of fs.readdirSync(dayPath)) {
           if (!f.endsWith('.jpg')) continue;
@@ -335,9 +335,10 @@ class StorageRecorder {
   }
 
   public resolveItemFilePath(id: string): { type: 'video' | 'snapshot'; filePath: string } | null {
+    const { recordingsDir, snapshotsDir } = getStorageDirs();
     if (id.startsWith('vid__')) {
       const filename = path.basename(id.slice(5));
-      const p = path.join(RECORDINGS_DIR, filename);
+      const p = path.join(recordingsDir, filename);
       return fs.existsSync(p) ? { type: 'video', filePath: p } : null;
     }
     if (id.startsWith('snap__')) {
@@ -345,7 +346,7 @@ class StorageRecorder {
       if (parts.length !== 3) return null;
       const day = path.basename(parts[1]);
       const filename = path.basename(parts[2]);
-      const p = path.join(SNAPSHOTS_DIR, day, filename);
+      const p = path.join(snapshotsDir, day, filename);
       return fs.existsSync(p) ? { type: 'snapshot', filePath: p } : null;
     }
     return null;
@@ -354,10 +355,11 @@ class StorageRecorder {
   public deleteItem(id: string): boolean {
     const resolved = this.resolveItemFilePath(id);
     if (!resolved) return false;
+    const { thumbsDir } = getStorageDirs();
     try {
       fs.unlinkSync(resolved.filePath);
       if (resolved.type === 'video') {
-        const thumb = path.join(THUMBS_DIR, path.basename(resolved.filePath).replace(/\.mp4$/, '.jpg'));
+        const thumb = path.join(thumbsDir, path.basename(resolved.filePath).replace(/\.mp4$/, '.jpg'));
         if (fs.existsSync(thumb)) fs.unlinkSync(thumb);
       }
       return true;

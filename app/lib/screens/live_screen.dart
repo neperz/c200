@@ -7,11 +7,13 @@ import '../widgets/mjpeg_viewer.dart';
 class LiveScreen extends StatefulWidget {
   final HubApi api;
   final VoidCallback onOpenSettings;
+  final VoidCallback onOpenAi;
 
   const LiveScreen({
     super.key,
     required this.api,
     required this.onOpenSettings,
+    required this.onOpenAi,
   });
 
   @override
@@ -21,10 +23,13 @@ class LiveScreen extends StatefulWidget {
 class _LiveScreenState extends State<LiveScreen> {
   bool _shutterFlash = false;
   bool _busySnapshot = false;
+  bool _busyAiNow = false;
   Offset _demoPanTilt = Offset.zero;
   String? _ptzFeedback;
+  Offset? _dragStart;
+  bool _dragTriggered = false;
 
-  Future<void> _move(double pan, double tilt, String label) async {
+  Future<void> _move(double pan, double tilt, String label, {int durationMs = 420}) async {
     HapticFeedback.lightImpact();
     setState(() {
       _ptzFeedback = label;
@@ -34,17 +39,26 @@ class _LiveScreenState extends State<LiveScreen> {
       );
     });
     try {
-      await widget.api.movePtz(pan, tilt, durationMs: 420);
+      await widget.api.movePtz(pan, tilt, durationMs: durationMs);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('PTZ: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Movimento: $e')));
       }
     }
-    Future<void>.delayed(const Duration(milliseconds: 900), () {
-      if (mounted && _ptzFeedback == label) {
-        setState(() => _ptzFeedback = null);
-      }
-    });
+    if (durationMs > 0) {
+      Future<void>.delayed(const Duration(milliseconds: 900), () {
+        if (mounted && _ptzFeedback == label) {
+          setState(() => _ptzFeedback = null);
+        }
+      });
+    }
+  }
+
+  Future<void> _stopMove() async {
+    try {
+      await widget.api.stopPtz();
+    } catch (_) {}
+    if (mounted) setState(() => _ptzFeedback = null);
   }
 
   Future<void> _home() async {
@@ -57,12 +71,37 @@ class _LiveScreenState extends State<LiveScreen> {
       await widget.api.gotoHome();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Home: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Centro: $e')));
       }
     }
     Future<void>.delayed(const Duration(seconds: 1), () {
       if (mounted) setState(() => _ptzFeedback = null);
     });
+  }
+
+  void _onVideoPanStart(DragStartDetails d) {
+    _dragStart = d.localPosition;
+    _dragTriggered = false;
+  }
+
+  void _onVideoPanUpdate(DragUpdateDetails d) {
+    if (_dragStart == null || _dragTriggered) return;
+    final delta = d.localPosition - _dragStart!;
+    if (delta.distance < 34) return;
+    _dragTriggered = true;
+    if (delta.dx.abs() > delta.dy.abs()) {
+      if (delta.dx > 0) {
+        _move(0.75, 0, 'Girando Direita →');
+      } else {
+        _move(-0.75, 0, 'Girando Esquerda ←');
+      }
+    } else {
+      if (delta.dy < 0) {
+        _move(0, 0.75, 'Subindo ↑');
+      } else {
+        _move(0, -0.75, 'Descendo ↓');
+      }
+    }
   }
 
   Future<void> _takeSnapshot() async {
@@ -81,7 +120,7 @@ class _LiveScreenState extends State<LiveScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(item != null ? '📸 Instantâneo salvo na Linha do Tempo!' : 'Falha ao capturar.'),
+          content: Text(item != null ? '📸 Foto salva na Linha do Tempo!' : 'Não foi possível tirar a foto.'),
           action: item != null
               ? SnackBarAction(
                   label: 'Enviar',
@@ -100,10 +139,71 @@ class _LiveScreenState extends State<LiveScreen> {
     }
   }
 
+  Future<void> _summarizeLiveNow() async {
+    if (_busyAiNow) return;
+    HapticFeedback.mediumImpact();
+    setState(() => _busyAiNow = true);
+    try {
+      final snap = await widget.api.captureSnapshot();
+      if (snap == null) return;
+      final summary = await widget.api.summarizeItem(snap.id);
+      if (!mounted) return;
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppTheme.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          title: Row(
+            children: [
+              const Icon(Icons.auto_awesome_rounded, color: AppTheme.violet),
+              const SizedBox(width: 8),
+              Expanded(child: Text(summary.title, style: const TextStyle(fontSize: 16))),
+            ],
+          ),
+          content: Text(summary.summary, style: const TextStyle(height: 1.45)),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                widget.api.shareViaWhatsApp(text: '✨ ${summary.title}\n${summary.summary}');
+              },
+              child: const Text('WhatsApp', style: TextStyle(color: AppTheme.mint)),
+            ),
+            FilledButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                widget.onOpenAi();
+              },
+              child: const Text('Ver na aba IA'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('IA: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _busyAiNow = false);
+    }
+  }
+
+  void _openFullscreen() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _FullscreenLivePage(
+          api: widget.api,
+          onMove: (pan, tilt, label) => _move(pan, tilt, label),
+          onSnapshot: _takeSnapshot,
+        ),
+      ),
+    );
+  }
+
   Future<void> _openQuickShareSheet({String? itemId, String? mediaUrl}) async {
     final cam = widget.api.status.cameraName;
     final now = TimeOfDay.now().format(context);
-    final defaultMsg = '📸 Registro ao vivo da câmera $cam às $now.';
+    final defaultMsg = '📸 Foto ao vivo da câmera $cam às $now.';
 
     showModalBottomSheet<void>(
       context: context,
@@ -130,7 +230,7 @@ class _LiveScreenState extends State<LiveScreen> {
               ),
               const SizedBox(height: 16),
               const Text(
-                'Compartilhar Instantâneo',
+                'Enviar foto agora',
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 14),
@@ -157,14 +257,14 @@ class _LiveScreenState extends State<LiveScreen> {
                         Navigator.pop(ctx);
                         try {
                           await widget.api.shareViaEmail(
-                            subject: '[$cam] Instantâneo $now',
+                            subject: '[$cam] Foto $now',
                             message: defaultMsg,
                             itemId: itemId,
                             attachLiveSnapshot: itemId == null,
                           );
                           if (mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('✉️ E-mail pronto/enviado!')),
+                              const SnackBar(content: Text('✉️ E-mail pronto para envio!')),
                             );
                           }
                         } catch (e) {
@@ -180,7 +280,7 @@ class _LiveScreenState extends State<LiveScreen> {
                   Expanded(
                     child: _ShareTile(
                       icon: Icons.ios_share_rounded,
-                      label: 'Mais...',
+                      label: 'Mais apps',
                       color: AppTheme.cyan,
                       onTap: () async {
                         Navigator.pop(ctx);
@@ -204,7 +304,8 @@ class _LiveScreenState extends State<LiveScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.surface,
-        title: const Text('Salvar Posição Atual'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: const Text('Salvar posição da câmera'),
         content: TextField(
           controller: ctrl,
           autofocus: true,
@@ -222,7 +323,7 @@ class _LiveScreenState extends State<LiveScreen> {
     if (name != null && name.isNotEmpty) {
       await widget.api.savePreset(name);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('⭐ Posição "$name" salva!')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('⭐ "$name" salva!')));
       }
     }
   }
@@ -238,9 +339,8 @@ class _LiveScreenState extends State<LiveScreen> {
       color: AppTheme.cyan,
       onRefresh: widget.api.refreshAll,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
         children: [
-          // Header banner if in demo mode
           if (isDemo)
             Container(
               margin: const EdgeInsets.only(bottom: 12),
@@ -256,173 +356,202 @@ class _LiveScreenState extends State<LiveScreen> {
                   const SizedBox(width: 10),
                   const Expanded(
                     child: Text(
-                      'Modo Demo ativo. Conecte ao Hub local para ver a Tapo C200 ao vivo.',
-                      style: TextStyle(fontSize: 12.5, color: AppTheme.textPrimary),
+                      'Modo Demo. Conecte ao Wi-Fi de casa ou configure o Hub em Ajustes.',
+                      style: TextStyle(fontSize: 12.5),
                     ),
                   ),
                   TextButton(
                     onPressed: widget.onOpenSettings,
-                    child: const Text('Configurar', style: TextStyle(color: AppTheme.amber)),
+                    child: const Text('Ajustes', style: TextStyle(color: AppTheme.amber)),
                   ),
                 ],
               ),
             ),
 
-          // Live Video Cinema Frame
+          // Live Video Cinema Frame with Swipe-to-Pan & Fullscreen
           ClipRRect(
             borderRadius: BorderRadius.circular(24),
             child: AspectRatio(
               aspectRatio: 16 / 9,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  MjpegViewer(
-                    streamUrl: widget.api.liveMjpegUrl,
-                    snapshotUrl: widget.api.liveSnapshotUrl,
-                    isDemoMode: isDemo,
-                    demoPanTilt: _demoPanTilt,
-                  ),
-                  // Shutter flash overlay
-                  IgnorePointer(
-                    child: AnimatedOpacity(
-                      opacity: _shutterFlash ? 0.85 : 0.0,
-                      duration: const Duration(milliseconds: 160),
-                      child: Container(color: Colors.white),
+              child: GestureDetector(
+                onPanStart: _onVideoPanStart,
+                onPanUpdate: _onVideoPanUpdate,
+                onDoubleTap: _openFullscreen,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    MjpegViewer(
+                      streamUrl: widget.api.liveMjpegUrl,
+                      snapshotUrl: widget.api.liveSnapshotUrl,
+                      isDemoMode: isDemo,
+                      demoPanTilt: _demoPanTilt,
                     ),
-                  ),
-                  // Top HUD overlays
-                  Positioned(
-                    top: 12,
-                    left: 12,
-                    right: 12,
-                    child: Row(
-                      children: [
-                        _HudPill(
-                          color: isDemo ? AppTheme.violet : AppTheme.coral,
-                          icon: Icons.fiber_manual_record_rounded,
-                          label: isDemo ? 'DEMO' : 'AO VIVO',
-                        ),
-                        const SizedBox(width: 8),
-                        if (status.recording)
-                          const _HudPill(
-                            color: AppTheme.mint,
-                            icon: Icons.sd_storage_rounded,
-                            label: 'REC',
-                          ),
-                        const Spacer(),
-                        if (_ptzFeedback != null)
+                    IgnorePointer(
+                      child: AnimatedOpacity(
+                        opacity: _shutterFlash ? 0.85 : 0.0,
+                        duration: const Duration(milliseconds: 160),
+                        child: Container(color: Colors.white),
+                      ),
+                    ),
+                    // Top HUD
+                    Positioned(
+                      top: 10,
+                      left: 10,
+                      right: 10,
+                      child: Row(
+                        children: [
                           _HudPill(
-                            color: AppTheme.cyan,
-                            icon: Icons.open_with_rounded,
-                            label: _ptzFeedback!,
+                            color: isDemo ? AppTheme.violet : AppTheme.coral,
+                            icon: Icons.fiber_manual_record_rounded,
+                            label: isDemo ? 'DEMO' : 'AO VIVO',
                           ),
-                      ],
+                          const SizedBox(width: 6),
+                          if (status.recording)
+                            const _HudPill(
+                              color: AppTheme.mint,
+                              icon: Icons.sd_storage_rounded,
+                              label: 'REC',
+                            ),
+                          const Spacer(),
+                          if (_ptzFeedback != null)
+                            _HudPill(
+                              color: AppTheme.cyan,
+                              icon: Icons.open_with_rounded,
+                              label: _ptzFeedback!,
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
-                  // Bottom camera label
-                  Positioned(
-                    bottom: 10,
-                    left: 12,
-                    right: 12,
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                          decoration: BoxDecoration(
+                    // Bottom HUD: swipe hint + fullscreen button
+                    Positioned(
+                      bottom: 10,
+                      left: 10,
+                      right: 10,
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: Colors.black54,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.swipe_rounded, size: 13, color: Colors.white70),
+                                SizedBox(width: 5),
+                                Text(
+                                  'Deslize para girar',
+                                  style: TextStyle(fontSize: 11, color: Colors.white70),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Spacer(),
+                          Material(
                             color: Colors.black54,
                             borderRadius: BorderRadius.circular(10),
+                            child: InkWell(
+                              onTap: _openFullscreen,
+                              borderRadius: BorderRadius.circular(10),
+                              child: const Padding(
+                                padding: EdgeInsets.all(6),
+                                child: Icon(Icons.fullscreen_rounded, size: 20, color: Colors.white),
+                              ),
+                            ),
                           ),
-                          child: Text(
-                            '${status.cameraName} • ${status.cameraIp}',
-                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
 
           const SizedBox(height: 14),
 
-          // Quick Actions Bar (Snapshot, Rec, WhatsApp, Share)
+          // Big, Friendly 4-Button Dock
           Row(
             children: [
               Expanded(
-                flex: 2,
-                child: FilledButton.icon(
-                  onPressed: _busySnapshot ? null : _takeSnapshot,
-                  icon: _busySnapshot
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
-                        )
-                      : const Icon(Icons.camera_alt_rounded),
-                  label: const Text('Instantâneo'),
+                child: _DockButton(
+                  icon: Icons.camera_alt_rounded,
+                  label: 'Foto',
+                  color: AppTheme.cyan,
+                  filled: true,
+                  busy: _busySnapshot,
+                  onTap: _takeSnapshot,
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Expanded(
-                child: _QuickActionChip(
+                child: _DockButton(
+                  icon: Icons.auto_awesome_rounded,
+                  label: 'Resumir',
+                  color: AppTheme.violet,
+                  busy: _busyAiNow,
+                  onTap: _summarizeLiveNow,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _DockButton(
                   icon: status.recording ? Icons.stop_circle_rounded : Icons.fiber_manual_record_rounded,
                   label: status.recording ? 'Gravando' : 'Gravar',
+                  color: AppTheme.coral,
                   active: status.recording,
-                  activeColor: AppTheme.coral,
                   onTap: () => widget.api.toggleRecording(!status.recording),
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Expanded(
-                child: _QuickActionChip(
+                child: _DockButton(
                   icon: Icons.send_rounded,
                   label: 'Enviar',
-                  active: false,
-                  activeColor: AppTheme.mint,
+                  color: AppTheme.mint,
                   onTap: () => _openQuickShareSheet(),
                 ),
               ),
             ],
           ),
 
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
-          // PTZ Control Card
+          // Ergonomic PTZ Pad + Presets Card
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.control_camera_rounded, color: AppTheme.cyan),
+                      const Icon(Icons.control_camera_rounded, color: AppTheme.cyan, size: 20),
                       const SizedBox(width: 8),
                       const Text(
-                        'Controle da Câmera (PTZ)',
+                        'Mover Câmera',
                         style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
                       ),
                       const Spacer(),
                       TextButton.icon(
                         onPressed: _home,
-                        icon: const Icon(Icons.home_rounded, size: 18),
+                        icon: const Icon(Icons.home_rounded, size: 17),
                         label: const Text('Centro'),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 6),
                   Center(
                     child: SizedBox(
-                      width: 210,
-                      height: 210,
+                      width: 214,
+                      height: 214,
                       child: Stack(
                         alignment: Alignment.center,
                         children: [
                           Container(
-                            width: 196,
-                            height: 196,
+                            width: 200,
+                            height: 200,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
                               gradient: RadialGradient(
@@ -435,31 +564,39 @@ class _LiveScreenState extends State<LiveScreen> {
                             ),
                           ),
                           Positioned(
-                            top: 12,
-                            child: _PtzBtn(
+                            top: 10,
+                            child: _PtzHoldBtn(
                               icon: Icons.keyboard_arrow_up_rounded,
                               onTap: () => _move(0, 0.7, 'Subindo ↑'),
+                              onHoldStart: () => _move(0, 0.6, 'Subindo ↑', durationMs: 0),
+                              onHoldEnd: _stopMove,
                             ),
                           ),
                           Positioned(
-                            bottom: 12,
-                            child: _PtzBtn(
+                            bottom: 10,
+                            child: _PtzHoldBtn(
                               icon: Icons.keyboard_arrow_down_rounded,
                               onTap: () => _move(0, -0.7, 'Descendo ↓'),
+                              onHoldStart: () => _move(0, -0.6, 'Descendo ↓', durationMs: 0),
+                              onHoldEnd: _stopMove,
                             ),
                           ),
                           Positioned(
-                            left: 12,
-                            child: _PtzBtn(
+                            left: 10,
+                            child: _PtzHoldBtn(
                               icon: Icons.keyboard_arrow_left_rounded,
                               onTap: () => _move(-0.7, 0, 'Esquerda ←'),
+                              onHoldStart: () => _move(-0.6, 0, 'Esquerda ←', durationMs: 0),
+                              onHoldEnd: _stopMove,
                             ),
                           ),
                           Positioned(
-                            right: 12,
-                            child: _PtzBtn(
+                            right: 10,
+                            child: _PtzHoldBtn(
                               icon: Icons.keyboard_arrow_right_rounded,
                               onTap: () => _move(0.7, 0, 'Direita →'),
+                              onHoldStart: () => _move(0.6, 0, 'Direita →', durationMs: 0),
+                              onHoldEnd: _stopMove,
                             ),
                           ),
                           InkWell(
@@ -480,38 +617,28 @@ class _LiveScreenState extends State<LiveScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
                   Row(
                     children: [
                       const Text(
-                        'Posições Favoritas',
+                        'Posições rápidas',
                         style: TextStyle(fontSize: 13, color: AppTheme.textMuted, fontWeight: FontWeight.w600),
                       ),
                       const Spacer(),
-                      InkWell(
-                        onTap: _addPresetDialog,
-                        borderRadius: BorderRadius.circular(10),
-                        child: const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          child: Row(
-                            children: [
-                              Icon(Icons.add_rounded, size: 16, color: AppTheme.cyan),
-                              SizedBox(width: 4),
-                              Text('Salvar atual', style: TextStyle(fontSize: 12.5, color: AppTheme.cyan)),
-                            ],
-                          ),
-                        ),
+                      TextButton.icon(
+                        onPressed: _addPresetDialog,
+                        icon: const Icon(Icons.add_rounded, size: 16),
+                        label: const Text('Salvar atual'),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: widget.api.presets.isEmpty
                         ? [
                             const Text(
-                              'Nenhum ponto salvo ainda. Mova a câmera e toque em "Salvar atual".',
+                              'Mova a câmera e toque em "Salvar atual" para criar atalhos.',
                               style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
                             )
                           ]
@@ -519,7 +646,7 @@ class _LiveScreenState extends State<LiveScreen> {
                             .map(
                               (p) => ActionChip(
                                 avatar: const Icon(Icons.place_rounded, size: 16, color: AppTheme.violet),
-                                label: Text(p.name),
+                                label: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w700)),
                                 backgroundColor: AppTheme.surfaceHigh,
                                 side: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
                                 onPressed: () async {
@@ -541,9 +668,9 @@ class _LiveScreenState extends State<LiveScreen> {
             ),
           ),
 
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
 
-          // Compact Storage + AI Status Row
+          // Compact Storage + AI Cards
           Row(
             children: [
               Expanded(
@@ -555,15 +682,15 @@ class _LiveScreenState extends State<LiveScreen> {
                       children: [
                         const Row(
                           children: [
-                            Icon(Icons.cloud_done_rounded, size: 18, color: AppTheme.mint),
+                            Icon(Icons.cloud_done_rounded, size: 17, color: AppTheme.mint),
                             SizedBox(width: 6),
-                            Text('Armazenamento', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                            Text('Espaço', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
                           ],
                         ),
                         const SizedBox(height: 6),
                         Text(
                           '$usedMb MB / $maxGb GB',
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                          style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
                         ),
                         Text(
                           '${status.videoCount} vídeos • ${status.snapshotCount} fotos',
@@ -577,29 +704,32 @@ class _LiveScreenState extends State<LiveScreen> {
               const SizedBox(width: 10),
               Expanded(
                 child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Row(
-                          children: [
-                            Icon(Icons.auto_awesome_rounded, size: 18, color: AppTheme.violet),
-                            SizedBox(width: 6),
-                            Text('IA Gemini', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          status.aiProvider == 'gemini' ? 'Ativo ✨' : 'Modo Demo',
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                        ),
-                        Text(
-                          status.aiModel,
-                          style: const TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(22),
+                    onTap: widget.onOpenAi,
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Row(
+                            children: [
+                              Icon(Icons.auto_awesome_rounded, size: 17, color: AppTheme.violet),
+                              SizedBox(width: 6),
+                              Text('Resumo IA', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            status.aiProvider == 'gemini' ? 'Gemini Ativo ✨' : 'Modo Demo',
+                            style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                          ),
+                          const Text(
+                            'Toque para ver resumos',
+                            style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -607,6 +737,157 @@ class _LiveScreenState extends State<LiveScreen> {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _FullscreenLivePage extends StatelessWidget {
+  final HubApi api;
+  final void Function(double pan, double tilt, String label) onMove;
+  final VoidCallback onSnapshot;
+
+  const _FullscreenLivePage({
+    required this.api,
+    required this.onMove,
+    required this.onSnapshot,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    Offset? start;
+    bool moved = false;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            GestureDetector(
+              onPanStart: (d) {
+                start = d.localPosition;
+                moved = false;
+              },
+              onPanUpdate: (d) {
+                if (start == null || moved) return;
+                final delta = d.localPosition - start!;
+                if (delta.distance < 36) return;
+                moved = true;
+                if (delta.dx.abs() > delta.dy.abs()) {
+                  onMove(delta.dx > 0 ? 0.75 : -0.75, 0, delta.dx > 0 ? 'Direita' : 'Esquerda');
+                } else {
+                  onMove(0, delta.dy < 0 ? 0.75 : -0.75, delta.dy < 0 ? 'Subindo' : 'Descendo');
+                }
+              },
+              child: InteractiveViewer(
+                minScale: 1.0,
+                maxScale: 4.0,
+                child: Center(
+                  child: AspectRatio(
+                    aspectRatio: 16 / 9,
+                    child: MjpegViewer(
+                      streamUrl: api.liveMjpegUrl,
+                      snapshotUrl: api.liveSnapshotUrl,
+                      isDemoMode: api.isDemoMode,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 12,
+              left: 12,
+              child: IconButton.filled(
+                style: IconButton.styleFrom(backgroundColor: Colors.black54),
+                icon: const Icon(Icons.close_rounded, color: Colors.white),
+                onPressed: () => Navigator.pop(context),
+              ),
+            ),
+            Positioned(
+              bottom: 18,
+              right: 18,
+              child: FloatingActionButton.extended(
+                backgroundColor: AppTheme.cyan,
+                foregroundColor: Colors.black,
+                onPressed: onSnapshot,
+                icon: const Icon(Icons.camera_alt_rounded),
+                label: const Text('Foto', style: TextStyle(fontWeight: FontWeight.w800)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DockButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final bool filled;
+  final bool active;
+  final bool busy;
+  final VoidCallback onTap;
+
+  const _DockButton({
+    required this.icon,
+    required this.label,
+    required this.color,
+    this.filled = false,
+    this.active = false,
+    this.busy = false,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = filled
+        ? color
+        : active
+            ? color.withValues(alpha: 0.22)
+            : AppTheme.surface;
+    final fg = filled
+        ? const Color(0xFF04101B)
+        : active
+            ? color
+            : AppTheme.textPrimary;
+
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        onTap: busy ? null : onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: filled || active ? color : Colors.white.withValues(alpha: 0.08),
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (busy)
+                SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: fg),
+                )
+              else
+                Icon(icon, size: 22, color: filled ? fg : color),
+              const SizedBox(height: 4),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: fg),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -643,75 +924,34 @@ class _HudPill extends StatelessWidget {
   }
 }
 
-class _PtzBtn extends StatelessWidget {
+class _PtzHoldBtn extends StatelessWidget {
   final IconData icon;
   final VoidCallback onTap;
+  final VoidCallback onHoldStart;
+  final VoidCallback onHoldEnd;
 
-  const _PtzBtn({required this.icon, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: AppTheme.surface,
-      shape: const CircleBorder(),
-      child: InkWell(
-        onTap: onTap,
-        customBorder: const CircleBorder(),
-        child: Padding(
-          padding: const EdgeInsets.all(10),
-          child: Icon(icon, size: 30, color: AppTheme.textPrimary),
-        ),
-      ),
-    );
-  }
-}
-
-class _QuickActionChip extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final bool active;
-  final Color activeColor;
-  final VoidCallback onTap;
-
-  const _QuickActionChip({
+  const _PtzHoldBtn({
     required this.icon,
-    required this.label,
-    required this.active,
-    required this.activeColor,
     required this.onTap,
+    required this.onHoldStart,
+    required this.onHoldEnd,
   });
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-        decoration: BoxDecoration(
-          color: active ? activeColor.withValues(alpha: 0.18) : AppTheme.surface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: active ? activeColor : Colors.white.withValues(alpha: 0.08),
+    return GestureDetector(
+      onLongPressStart: (_) => onHoldStart(),
+      onLongPressEnd: (_) => onHoldEnd(),
+      child: Material(
+        color: AppTheme.surface,
+        shape: const CircleBorder(),
+        child: InkWell(
+          onTap: onTap,
+          customBorder: const CircleBorder(),
+          child: Padding(
+            padding: const EdgeInsets.all(11),
+            child: Icon(icon, size: 32, color: AppTheme.textPrimary),
           ),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 18, color: active ? activeColor : AppTheme.textPrimary),
-            const SizedBox(width: 5),
-            Flexible(
-              child: Text(
-                label,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: active ? activeColor : AppTheme.textPrimary,
-                ),
-              ),
-            ),
-          ],
         ),
       ),
     );

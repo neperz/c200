@@ -18,27 +18,45 @@ class _AiScreenState extends State<AiScreen> {
   final TextEditingController _promptCtrl = TextEditingController();
   bool _running = false;
 
+  static const _quickPrompts = [
+    ('👀 O que está acontecendo?', 'Descreva de forma divertida e objetiva o que está acontecendo agora.'),
+    ('🚪 Alguém chegou?', 'Verifique se alguma pessoa entrou, saiu ou passou pelo local.'),
+    ('🐾 Como está o pet?', 'Verifique se há algum pet visível e o que ele está fazendo.'),
+    ('📦 Chegou entrega?', 'Verifique se há encomendas, caixas ou entregas visíveis.'),
+  ];
+
   @override
   void dispose() {
     _promptCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _summarizeLatest() async {
-    final items = widget.api.timeline;
-    if (items.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Nenhum vídeo ou foto na Linha do Tempo ainda.')),
-      );
-      return;
-    }
+  Future<void> _summarize({required bool liveNow, String? customPrompt}) async {
     setState(() => _running = true);
     try {
-      final target = items.firstWhere((e) => e.isVideo, orElse: () => items.first);
-      final res = await widget.api.summarizeItem(target.id, prompt: _promptCtrl.text.trim());
+      String? targetId;
+      if (liveNow) {
+        final snap = await widget.api.captureSnapshot();
+        targetId = snap?.id;
+      } else {
+        final items = widget.api.timeline;
+        if (items.isNotEmpty) {
+          targetId = items.firstWhere((e) => e.isVideo, orElse: () => items.first).id;
+        }
+      }
+      if (targetId == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Nenhum registro encontrado ainda.')),
+          );
+        }
+        return;
+      }
+      final prompt = customPrompt ?? _promptCtrl.text.trim();
+      final res = await widget.api.summarizeItem(targetId, prompt: prompt);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('✨ Resumo gerado: ${res.title}')),
+          SnackBar(content: Text('✨ ${res.title}')),
         );
       }
     } catch (e) {
@@ -89,13 +107,13 @@ class _AiScreenState extends State<AiScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
-                          'Resumo Inteligente com IA',
+                          'Assistente de Vídeo IA',
                           style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
                         ),
                         Text(
                           isGemini
-                              ? 'Gemini ativo (${widget.api.status.aiModel})'
-                              : 'Modo Demo • Adicione sua chave Gemini nas Configurações',
+                              ? 'Gemini pronto para analisar seus vídeos'
+                              : 'Modo Demo • Adicione sua chave Gemini em Ajustes',
                           style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
                         ),
                       ],
@@ -104,10 +122,26 @@ class _AiScreenState extends State<AiScreen> {
                 ],
               ),
               const SizedBox(height: 14),
+              // One-tap question chips
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: _quickPrompts
+                    .map(
+                      (q) => ActionChip(
+                        label: Text(q.$1, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                        backgroundColor: Colors.white.withValues(alpha: 0.08),
+                        side: BorderSide(color: AppTheme.cyan.withValues(alpha: 0.3)),
+                        onPressed: _running ? null : () => _summarize(liveNow: true, customPrompt: q.$2),
+                      ),
+                    )
+                    .toList(),
+              ),
+              const SizedBox(height: 12),
               TextField(
                 controller: _promptCtrl,
                 decoration: const InputDecoration(
-                  hintText: 'Pergunta opcional (ex: "Alguém entrou pela porta?")',
+                  hintText: 'Ou pergunte algo específico...',
                   prefixIcon: Icon(Icons.psychology_alt_rounded, color: AppTheme.cyan),
                 ),
               ),
@@ -116,35 +150,46 @@ class _AiScreenState extends State<AiScreen> {
                 children: [
                   Expanded(
                     child: FilledButton.icon(
-                      onPressed: _running ? null : _summarizeLatest,
+                      onPressed: _running ? null : () => _summarize(liveNow: true),
                       style: FilledButton.styleFrom(
-                        backgroundColor: AppTheme.violet,
-                        foregroundColor: Colors.white,
+                        backgroundColor: AppTheme.cyan,
+                        foregroundColor: const Color(0xFF04101B),
                       ),
                       icon: _running
                           ? const SizedBox(
                               width: 16,
                               height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
                             )
-                          : const Icon(Icons.bolt_rounded),
-                      label: const Text('Resumir Último Registro'),
+                          : const Icon(Icons.camera_enhance_rounded),
+                      label: const Text('Ver Agora'),
                     ),
                   ),
-                  if (!isGemini) ...[
-                    const SizedBox(width: 8),
-                    OutlinedButton(
-                      onPressed: widget.onOpenSettings,
-                      style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: AppTheme.violet),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: _running ? null : () => _summarize(liveNow: false),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppTheme.violet,
+                        foregroundColor: Colors.white,
                       ),
-                      child: const Text('Chave IA'),
+                      icon: const Icon(Icons.movie_filter_rounded),
+                      label: const Text('Último Vídeo'),
                     ),
-                  ],
+                  ),
                 ],
               ),
+              if (!isGemini) ...[
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: widget.onOpenSettings,
+                    icon: const Icon(Icons.key_rounded, size: 16),
+                    label: const Text('Configurar chave Gemini grátis'),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -173,13 +218,10 @@ class _AiScreenState extends State<AiScreen> {
                 children: [
                   const Icon(Icons.auto_stories_rounded, size: 40, color: AppTheme.textMuted),
                   const SizedBox(height: 10),
-                  const Text(
-                    'Nenhum resumo gerado ainda',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
+                  const Text('Toque em qualquer pergunta acima!', style: TextStyle(fontWeight: FontWeight.w700)),
                   const SizedBox(height: 4),
                   const Text(
-                    'Toque em "Resumir Último Registro" ou abra qualquer vídeo na Linha do Tempo.',
+                    'A IA analisa o vídeo ou a imagem ao vivo e resume tudo em segundos.',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
                   ),
@@ -290,7 +332,7 @@ class _AiSummaryCard extends StatelessWidget {
                   icon: const Icon(Icons.mail_rounded, size: 20, color: AppTheme.cyan),
                   onPressed: () {
                     api.shareViaEmail(
-                      subject: '[Tapo C200 IA] ${s.title}',
+                      subject: '[C200 Vision IA] ${s.title}',
                       message: '${s.title}\n\n${s.summary}\n\nData: $dateStr',
                       itemId: item.id,
                     );

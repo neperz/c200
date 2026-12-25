@@ -48,11 +48,22 @@ class _C200VisionAppState extends State<C200VisionApp> {
           final isWide = MediaQuery.of(context).size.width >= 900;
           final titles = const ['Ao Vivo', 'Linha do Tempo', 'Resumo IA', 'Configurações'];
           final pages = [
-            LiveScreen(api: _api, onOpenSettings: () => setState(() => _tab = 3)),
+            LiveScreen(
+              api: _api,
+              onOpenSettings: () => setState(() => _tab = 3),
+              onOpenAi: () => setState(() => _tab = 2),
+            ),
             TimelineScreen(api: _api),
             AiScreen(api: _api, onOpenSettings: () => setState(() => _tab = 3)),
             SettingsScreen(api: _api),
           ];
+
+          void selectTab(int index) {
+            setState(() => _tab = index);
+            if (index == 1) {
+              _api.fetchTimeline();
+            }
+          }
 
           return Scaffold(
             appBar: AppBar(
@@ -74,36 +85,39 @@ class _C200VisionAppState extends State<C200VisionApp> {
                 ],
               ),
               actions: [
-                Container(
-                  margin: const EdgeInsets.only(right: 12),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: (_api.status.online ? AppTheme.mint : AppTheme.amber)
-                        .withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(99),
-                    border: Border.all(
+                GestureDetector(
+                  onTap: _api.refreshAll,
+                  child: Container(
+                    margin: const EdgeInsets.only(right: 12),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
                       color: (_api.status.online ? AppTheme.mint : AppTheme.amber)
-                          .withValues(alpha: 0.5),
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.circle,
-                        size: 8,
-                        color: _api.status.online ? AppTheme.mint : AppTheme.amber,
+                          .withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(99),
+                      border: Border.all(
+                        color: (_api.status.online ? AppTheme.mint : AppTheme.amber)
+                            .withValues(alpha: 0.5),
                       ),
-                      const SizedBox(width: 6),
-                      Text(
-                        _api.status.online ? 'Hub Online' : 'Modo Demo',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.circle,
+                          size: 8,
                           color: _api.status.online ? AppTheme.mint : AppTheme.amber,
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 6),
+                        Text(
+                          _api.status.online ? 'Conectada' : 'Modo Demo',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: _api.status.online ? AppTheme.mint : AppTheme.amber,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],
@@ -113,7 +127,7 @@ class _C200VisionAppState extends State<C200VisionApp> {
                     children: [
                       NavigationRail(
                         selectedIndex: _tab,
-                        onDestinationSelected: (i) => setState(() => _tab = i),
+                        onDestinationSelected: selectTab,
                         backgroundColor: const Color(0xFF0E1529),
                         indicatorColor: AppTheme.cyan.withValues(alpha: 0.18),
                         labelType: NavigationRailLabelType.all,
@@ -155,7 +169,7 @@ class _C200VisionAppState extends State<C200VisionApp> {
                 ? null
                 : NavigationBar(
                     selectedIndex: _tab,
-                    onDestinationSelected: (i) => setState(() => _tab = i),
+                    onDestinationSelected: selectTab,
                     destinations: const [
                       NavigationDestination(
                         icon: Icon(Icons.videocam_outlined),

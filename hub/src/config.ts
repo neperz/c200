@@ -15,6 +15,8 @@ export interface HubSettings {
   segmentSeconds: number;
   retentionDays: number;
   maxStorageGb: number;
+  storageMode: 'local' | 'gdrive' | 'onedrive' | 'network';
+  storagePath: string;
   geminiApiKey: string;
   geminiModel: string;
   whatsappDefaultNumber: string;
@@ -49,6 +51,8 @@ const DEFAULT_SETTINGS: HubSettings = {
   segmentSeconds: 30,
   retentionDays: 7,
   maxStorageGb: 10,
+  storageMode: 'local',
+  storagePath: '',
   geminiApiKey: process.env.GEMINI_API_KEY ?? '',
   geminiModel: 'gemini-2.5-flash',
   whatsappDefaultNumber: '',
@@ -132,6 +136,95 @@ export function getRtspUrl(settings = loadSettings(), streamOverride?: 'stream1'
   const p = encodeURIComponent(pass);
   const stream = streamOverride ?? settings.streamPath;
   return `rtsp://${u}:${p}@${settings.cameraIp}:${settings.rtspPort}/${stream}`;
+}
+
+export function getStorageDirs(settings = loadSettings()): {
+  baseDir: string;
+  recordingsDir: string;
+  snapshotsDir: string;
+  thumbsDir: string;
+} {
+  const custom = settings.storagePath.trim();
+  const baseDir = custom ? path.resolve(custom.replace(/^~(?=\/|$)/, os.homedir()), 'C200-Vision') : DATA_DIR;
+  const recordingsDir = path.join(baseDir, 'recordings');
+  const snapshotsDir = path.join(baseDir, 'snapshots');
+  const thumbsDir = path.join(baseDir, 'thumbs');
+  try {
+    for (const dir of [baseDir, recordingsDir, snapshotsDir, thumbsDir]) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    return { baseDir, recordingsDir, snapshotsDir, thumbsDir };
+  } catch {
+    return {
+      baseDir: DATA_DIR,
+      recordingsDir: RECORDINGS_DIR,
+      snapshotsDir: SNAPSHOTS_DIR,
+      thumbsDir: THUMBS_DIR,
+    };
+  }
+}
+
+export interface StorageDestinationOption {
+  mode: 'local' | 'gdrive' | 'onedrive' | 'network';
+  label: string;
+  path: string;
+  detected: boolean;
+}
+
+export function detectStorageDestinations(): StorageDestinationOption[] {
+  const options: StorageDestinationOption[] = [
+    {
+      mode: 'local',
+      label: 'Pasta Local do Hub (Padrão)',
+      path: DATA_DIR,
+      detected: true,
+    },
+  ];
+
+  const cloudRoot = path.join(os.homedir(), 'Library', 'CloudStorage');
+  if (fs.existsSync(cloudRoot)) {
+    for (const entry of fs.readdirSync(cloudRoot)) {
+      const full = path.join(cloudRoot, entry);
+      if (entry.toLowerCase().includes('googledrive')) {
+        const myDrive = path.join(full, 'My Drive');
+        options.push({
+          mode: 'gdrive',
+          label: `Google Drive (${entry})`,
+          path: fs.existsSync(myDrive) ? myDrive : full,
+          detected: true,
+        });
+      } else if (entry.toLowerCase().includes('onedrive')) {
+        options.push({
+          mode: 'onedrive',
+          label: `OneDrive (${entry})`,
+          path: full,
+          detected: true,
+        });
+      }
+    }
+  }
+
+  const volumesRoot = '/Volumes';
+  if (fs.existsSync(volumesRoot)) {
+    for (const entry of fs.readdirSync(volumesRoot)) {
+      if (entry === 'Macintosh HD' || entry === 'Recovery' || entry.startsWith('.')) continue;
+      const full = path.join(volumesRoot, entry);
+      try {
+        if (fs.statSync(full).isDirectory()) {
+          options.push({
+            mode: 'network',
+            label: `Volume / Rede (${entry})`,
+            path: full,
+            detected: true,
+          });
+        }
+      } catch {
+        // ignore unreadable volume
+      }
+    }
+  }
+
+  return options;
 }
 
 export function getLanIp(): string {

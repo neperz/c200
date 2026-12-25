@@ -581,16 +581,42 @@ class _MediaDetailSheetState extends State<_MediaDetailSheet> {
                     )
                   : _item.isVideo
                       ? (_videoReady && _videoCtrl != null
-                          ? Stack(
-                              alignment: Alignment.bottomCenter,
-                              children: [
-                                VideoPlayer(_videoCtrl!),
-                                VideoProgressIndicator(
-                                  _videoCtrl!,
-                                  allowScrubbing: true,
-                                  colors: const VideoProgressColors(playedColor: AppTheme.cyan),
-                                ),
-                              ],
+                          ? GestureDetector(
+                              onTap: () {
+                                setState(() {
+                                  if (_videoCtrl!.value.isPlaying) {
+                                    _videoCtrl!.pause();
+                                  } else {
+                                    _videoCtrl!.play();
+                                  }
+                                });
+                              },
+                              child: Stack(
+                                alignment: Alignment.bottomCenter,
+                                children: [
+                                  VideoPlayer(_videoCtrl!),
+                                  if (!_videoCtrl!.value.isPlaying)
+                                    Center(
+                                      child: Container(
+                                        padding: const EdgeInsets.all(14),
+                                        decoration: const BoxDecoration(
+                                          color: Colors.black54,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(
+                                          Icons.play_arrow_rounded,
+                                          size: 40,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  VideoProgressIndicator(
+                                    _videoCtrl!,
+                                    allowScrubbing: true,
+                                    colors: const VideoProgressColors(playedColor: AppTheme.cyan),
+                                  ),
+                                ],
+                              ),
                             )
                           : const ColoredBox(
                               color: Colors.black,

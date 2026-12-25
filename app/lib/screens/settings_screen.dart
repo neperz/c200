@@ -485,36 +485,37 @@ class _GuidedCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                CircleAvatar(
-                  radius: 14,
-                  backgroundColor: done ? AppTheme.mint : AppTheme.surfaceHigh,
-                  child: done
-                      ? const Icon(Icons.check_rounded, size: 16, color: Colors.black)
-                      : Text(
-                          '$stepNumber',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            color: AppTheme.cyan,
-                          ),
-                        ),
+      clipBehavior: Clip.antiAlias,
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          initiallyExpanded: !done,
+          tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          leading: CircleAvatar(
+            radius: 15,
+            backgroundColor: done ? AppTheme.mint : AppTheme.surfaceHigh,
+            child: done
+              ? const Icon(Icons.check_rounded, size: 17, color: Colors.black)
+              : Text(
+                  '$stepNumber',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.cyan,
+                  ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(title, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
-                ),
-              ],
+          ),
+          title: Text(title, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
+          subtitle: Text(
+            done ? 'Configurado • Toque para editar' : subtitle,
+            style: TextStyle(
+              fontSize: 12,
+              color: done ? AppTheme.mint : AppTheme.textMuted,
             ),
+          ),
+          children: [
             const SizedBox(height: 6),
-            Text(subtitle, style: const TextStyle(fontSize: 12.5, color: AppTheme.textMuted)),
-            const SizedBox(height: 14),
             child,
           ],
         ),
