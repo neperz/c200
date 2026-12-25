@@ -29,6 +29,10 @@ export interface HubSettings {
   speakerVolume: number; // 20..250 (%)
   alarmArmed: boolean;
   alarmAutoSiren: boolean;
+  alarmSound: 'siren' | 'dog' | 'voice';
+  privacyMode: boolean;
+  patrolEnabled: boolean;
+  soundDetectionEnabled: boolean;
   accessToken: string;
   recordingEnabled: boolean;
   recordingMode: 'motion' | 'continuous';
@@ -72,6 +76,10 @@ const DEFAULT_SETTINGS: HubSettings = {
   speakerVolume: 100,
   alarmArmed: false,
   alarmAutoSiren: true,
+  alarmSound: 'siren',
+  privacyMode: false,
+  patrolEnabled: false,
+  soundDetectionEnabled: false,
   accessToken: '',
   recordingEnabled: true,
   recordingMode: 'motion',

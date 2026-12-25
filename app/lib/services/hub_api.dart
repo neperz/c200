@@ -28,6 +28,7 @@ class HubApi extends ChangeNotifier {
   String _activeCameraId = 'cam-1';
   List<StorageDestination> _storageDestinations = [];
   String _activeStorageBaseDir = '';
+  DailyDiary? _dailyDiary;
   bool _loadingTimeline = false;
 
   String get hubUrl => _hubUrl;
@@ -57,6 +58,7 @@ class HubApi extends ChangeNotifier {
   }
   List<StorageDestination> get storageDestinations => _storageDestinations;
   String get activeStorageBaseDir => _activeStorageBaseDir;
+  DailyDiary? get dailyDiary => _dailyDiary;
   bool get loadingTimeline => _loadingTimeline;
 
   static String _defaultHubUrl() {
@@ -103,6 +105,7 @@ class HubApi extends ChangeNotifier {
 
   String get liveMjpegUrl => resolveUrl(activeCamera.mjpegUrl);
   String get liveSnapshotUrl => resolveUrl(activeCamera.snapshotUrl);
+  String get liveAudioUrl => resolveUrl('/api/cameras/${Uri.encodeComponent(activeCamera.id)}/audio');
 
   String mjpegUrlFor(CameraInfo cam, {bool mosaic = false}) =>
       resolveUrl(mosaic ? cam.mosaicUrl : cam.mjpegUrl);
@@ -203,6 +206,7 @@ class HubApi extends ChangeNotifier {
         fetchPresets(),
         fetchStorageDestinations(),
         fetchTunnelInfo(),
+        fetchDailyDiary(),
       ]);
     } else {
       _cameras = _buildDemoCameras();
@@ -786,7 +790,7 @@ class HubApi extends ChangeNotifier {
     }
   }
 
-  Future<void> triggerSiren({int durationSeconds = 5}) async {
+  Future<void> triggerSiren({int durationSeconds = 5, String? sound}) async {
     if (isDemoMode) {
       await Future<void>.delayed(const Duration(milliseconds: 600));
       return;
@@ -795,13 +799,113 @@ class HubApi extends ChangeNotifier {
         .post(
           Uri.parse(resolveUrl('/api/alarm/siren')),
           headers: _authHeaders(json: true),
-          body: jsonEncode({'cameraId': _activeCameraId, 'durationSeconds': durationSeconds}),
+          body: jsonEncode({
+            'cameraId': _activeCameraId,
+            'durationSeconds': durationSeconds,
+            'sound': ?sound,
+          }),
         )
         .timeout(const Duration(seconds: 25));
     final data = jsonDecode(resp.body) as Map<String, dynamic>;
     if (resp.statusCode != 200 || data['ok'] != true) {
-      throw Exception(data['error'] ?? 'Falha ao disparar sirene.');
+      throw Exception(data['error'] ?? 'Falha ao disparar som na câmera.');
     }
+  }
+
+  Future<void> setAlarmSound(String sound) async {
+    if (!isDemoMode) {
+      await http
+          .post(
+            Uri.parse(resolveUrl('/api/alarm/arm')),
+            headers: _authHeaders(json: true),
+            body: jsonEncode({'armed': _status.alarmArmed, 'alarmSound': sound}),
+          )
+          .timeout(const Duration(seconds: 6));
+      await fetchStatus();
+    }
+  }
+
+  Future<void> setPrivacyMode(bool enabled) async {
+    if (!isDemoMode) {
+      await http
+          .post(
+            Uri.parse(resolveUrl('/api/privacy/toggle')),
+            headers: _authHeaders(json: true),
+            body: jsonEncode({'enabled': enabled, 'cameraId': _activeCameraId}),
+          )
+          .timeout(const Duration(seconds: 8));
+      await fetchStatus();
+    }
+  }
+
+  Future<void> setPatrolEnabled(bool enabled) async {
+    if (!isDemoMode) {
+      await http
+          .post(
+            Uri.parse(resolveUrl('/api/patrol/toggle')),
+            headers: _authHeaders(json: true),
+            body: jsonEncode({'enabled': enabled}),
+          )
+          .timeout(const Duration(seconds: 6));
+      await fetchStatus();
+    }
+  }
+
+  Future<void> setSoundDetectionEnabled(bool enabled) async {
+    if (!isDemoMode) {
+      await http
+          .post(
+            Uri.parse(resolveUrl('/api/sound-detect/toggle')),
+            headers: _authHeaders(json: true),
+            body: jsonEncode({'enabled': enabled}),
+          )
+          .timeout(const Duration(seconds: 6));
+      await fetchStatus();
+    }
+  }
+
+  Future<String> generateTimelapse() async {
+    if (isDemoMode) {
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      return 'Timelapse Demo (15s)';
+    }
+    final resp = await http
+        .post(Uri.parse(resolveUrl('/api/timelapse/generate')), headers: _authHeaders())
+        .timeout(const Duration(seconds: 45));
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    if (resp.statusCode != 200 || data['ok'] != true) {
+      throw Exception(data['error'] ?? 'Falha ao gerar Timelapse.');
+    }
+    await fetchTimeline();
+    return '${data['frameCount']} frames -> ${data['filename']}';
+  }
+
+  Future<void> fetchDailyDiary() async {
+    if (isDemoMode) {
+      _dailyDiary = DailyDiary(
+        date: _dateStr(DateTime.now()),
+        cameraName: activeCamera.name,
+        totalEvents: 12,
+        videos: 8,
+        snapshots: 4,
+        peakHourLabel: '14h (4x)',
+        aiHighlights: const ['Chegada na porta principal 🚪', 'Pet descansando no sofá 🐾'],
+      );
+      notifyListeners();
+      return;
+    }
+    try {
+      final resp = await http
+          .get(Uri.parse(resolveUrl('/api/ai/daily-diary')), headers: _authHeaders())
+          .timeout(const Duration(seconds: 5));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        if (data['diary'] is Map<String, dynamic>) {
+          _dailyDiary = DailyDiary.fromJson(data['diary'] as Map<String, dynamic>);
+          notifyListeners();
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> stopSiren() async {

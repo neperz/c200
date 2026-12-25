@@ -1,3 +1,4 @@
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -35,8 +36,10 @@ class _LiveScreenState extends State<LiveScreen> {
   bool _isRecordingVoice = false;
   bool _sendingVoice = false;
   bool _sirenRunning = false;
+  bool _listeningAudio = false;
   double? _localVol;
   final AudioRecorder _recorder = AudioRecorder();
+  final AudioPlayer _liveAudioPlayer = AudioPlayer();
   Offset _demoPanTilt = Offset.zero;
   String? _ptzFeedback;
   Offset? _dragStart;
@@ -45,7 +48,29 @@ class _LiveScreenState extends State<LiveScreen> {
   @override
   void dispose() {
     _recorder.dispose();
+    _liveAudioPlayer.dispose();
     super.dispose();
+  }
+
+  Future<void> _toggleLiveAudio() async {
+    HapticFeedback.selectionClick();
+    if (_listeningAudio) {
+      await _liveAudioPlayer.stop();
+      if (mounted) setState(() => _listeningAudio = false);
+      return;
+    }
+    if (widget.api.isDemoMode) {
+      setState(() => _listeningAudio = true);
+      return;
+    }
+    try {
+      await _liveAudioPlayer.play(UrlSource(widget.api.liveAudioUrl));
+      if (mounted) setState(() => _listeningAudio = true);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Áudio: $e')));
+      }
+    }
   }
 
   Future<void> _startVoiceTalk() async {
@@ -574,6 +599,36 @@ class _LiveScreenState extends State<LiveScreen> {
                       isDemoMode: isDemo,
                       demoPanTilt: _demoPanTilt,
                     ),
+                    if (status.privacyMode)
+                      Container(
+                        color: const Color(0xEE080C18),
+                        alignment: Alignment.center,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.visibility_off_rounded, size: 42, color: AppTheme.violet),
+                            const SizedBox(height: 8),
+                            Text(
+                              t('privacy_active'),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 15,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              t('privacy_sub'),
+                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                            ),
+                            const SizedBox(height: 10),
+                            FilledButton.tonal(
+                              onPressed: () => widget.api.setPrivacyMode(false),
+                              child: Text(t('privacy_disable')),
+                            ),
+                          ],
+                        ),
+                      ),
                     IgnorePointer(
                       child: AnimatedOpacity(
                         opacity: _shutterFlash ? 0.85 : 0.0,
@@ -644,6 +699,37 @@ class _LiveScreenState extends State<LiveScreen> {
                             ),
                           ),
                           const Spacer(),
+                          Material(
+                            color: _listeningAudio ? AppTheme.mint.withValues(alpha: 0.85) : Colors.black54,
+                            borderRadius: BorderRadius.circular(10),
+                            child: InkWell(
+                              onTap: _toggleLiveAudio,
+                              borderRadius: BorderRadius.circular(10),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      _listeningAudio ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+                                      size: 16,
+                                      color: _listeningAudio ? Colors.black : Colors.white,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      _listeningAudio ? t('listen_on') : t('listen_off'),
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: _listeningAudio ? Colors.black : Colors.white,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
                           Material(
                             color: Colors.black54,
                             borderRadius: BorderRadius.circular(10),
@@ -810,6 +896,34 @@ class _LiveScreenState extends State<LiveScreen> {
                     spacing: 6,
                     runSpacing: 6,
                     children: [
+                      for (final fun in [
+                        ('dog', t('sound_dog')),
+                        ('whistle', t('sound_whistle')),
+                        ('chime', t('sound_chime')),
+                      ])
+                        ActionChip(
+                          label: Text(fun.$2, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                          backgroundColor: AppTheme.violet.withValues(alpha: 0.16),
+                          side: BorderSide(color: AppTheme.violet.withValues(alpha: 0.4)),
+                          onPressed: _sendingVoice
+                              ? null
+                              : () async {
+                                  final messenger = ScaffoldMessenger.of(context);
+                                  setState(() => _sendingVoice = true);
+                                  try {
+                                    await widget.api.triggerSiren(sound: fun.$1);
+                                    if (mounted) {
+                                      messenger.showSnackBar(SnackBar(content: Text('🔊 ${fun.$2}!')));
+                                    }
+                                  } catch (e) {
+                                    if (mounted) {
+                                      messenger.showSnackBar(SnackBar(content: Text('$e')));
+                                    }
+                                  } finally {
+                                    if (mounted) setState(() => _sendingVoice = false);
+                                  }
+                                },
+                        ),
                       for (final phrase in [t('talk_p1'), t('talk_p2'), t('talk_p3')])
                         ActionChip(
                           avatar: const Icon(Icons.volume_up_rounded, size: 15, color: AppTheme.mint),
@@ -893,6 +1007,24 @@ class _LiveScreenState extends State<LiveScreen> {
                           widget.api.setAlarmArmed(v);
                         },
                       ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  // Alarm sound selector: Siren / Guard Dog / Voice
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final opt in [
+                        ('siren', t('alarm_siren')),
+                        ('dog', t('alarm_dog')),
+                        ('voice', t('alarm_voice')),
+                      ])
+                        ChoiceChip(
+                          label: Text(opt.$2, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                          selected: status.alarmSound == opt.$1,
+                          onSelected: (_) => widget.api.setAlarmSound(opt.$1),
+                        ),
                     ],
                   ),
                   const SizedBox(height: 10),
@@ -1101,6 +1233,67 @@ class _LiveScreenState extends State<LiveScreen> {
                               ),
                             )
                             .toList(),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
+          // Compact Smart Modes Bar (Patrol, Sound Detect, Privacy)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.sensors_rounded, color: AppTheme.cyan, size: 19),
+                      const SizedBox(width: 8),
+                      Text(
+                        t('smart_modes'),
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilterChip(
+                        avatar: const Icon(Icons.autorenew_rounded, size: 16),
+                        label: Text(t('patrol')),
+                        selected: status.patrolEnabled,
+                        selectedColor: AppTheme.cyan.withValues(alpha: 0.22),
+                        onSelected: (v) {
+                          HapticFeedback.selectionClick();
+                          widget.api.setPatrolEnabled(v);
+                        },
+                      ),
+                      FilterChip(
+                        avatar: const Icon(Icons.hearing_rounded, size: 16),
+                        label: Text(t('sound_detect')),
+                        selected: status.soundDetectionEnabled,
+                        selectedColor: AppTheme.amber.withValues(alpha: 0.24),
+                        onSelected: (v) {
+                          HapticFeedback.selectionClick();
+                          widget.api.setSoundDetectionEnabled(v);
+                        },
+                      ),
+                      FilterChip(
+                        avatar: const Icon(Icons.visibility_off_rounded, size: 16),
+                        label: Text(t('privacy_mode')),
+                        selected: status.privacyMode,
+                        selectedColor: AppTheme.violet.withValues(alpha: 0.25),
+                        onSelected: (v) {
+                          HapticFeedback.mediumImpact();
+                          widget.api.setPrivacyMode(v);
+                        },
+                      ),
+                    ],
                   ),
                 ],
               ),

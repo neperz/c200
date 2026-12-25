@@ -295,12 +295,37 @@ class _TimelineScreenState extends State<TimelineScreen> {
                     ),
                   ),
                 ),
-                if (items.isNotEmpty)
+                if (items.isNotEmpty) ...[
+                  IconButton(
+                    tooltip: widget.prefs.t('timelapse_btn'),
+                    onPressed: _busyBatch
+                        ? null
+                        : () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            setState(() => _busyBatch = true);
+                            try {
+                              final info = await widget.api.generateTimelapse();
+                              if (mounted) {
+                                messenger.showSnackBar(
+                                  SnackBar(content: Text('⏱️ Timelapse pronto ($info)!')),
+                                );
+                              }
+                            } catch (e) {
+                              if (mounted) {
+                                messenger.showSnackBar(SnackBar(content: Text('$e')));
+                              }
+                            } finally {
+                              if (mounted) setState(() => _busyBatch = false);
+                            }
+                          },
+                    icon: const Icon(Icons.timelapse_rounded, color: AppTheme.violet),
+                  ),
                   IconButton(
                     tooltip: 'Selecionar vários',
                     onPressed: () => setState(() => _selectionMode = true),
                     icon: const Icon(Icons.checklist_rounded, color: AppTheme.cyan),
                   ),
+                ],
               ],
             ),
           ),

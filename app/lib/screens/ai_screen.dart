@@ -79,12 +79,68 @@ class _AiScreenState extends State<AiScreen> {
   Widget build(BuildContext context) {
     final t = widget.prefs.t;
     final isDark = AppTheme.isDark(context);
+    final diary = widget.api.dailyDiary;
     final summarized = widget.api.timeline.where((e) => e.aiSummary != null).toList();
     final isGemini = widget.api.status.aiProvider == 'gemini';
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
       children: [
+        if (diary != null)
+          Card(
+            margin: const EdgeInsets.only(bottom: 14),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.auto_stories_rounded, color: AppTheme.cyan, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          t('diary_title'),
+                          style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'WhatsApp',
+                        icon: const Icon(Icons.chat_rounded, color: AppTheme.mint, size: 19),
+                        onPressed: () {
+                          widget.api.shareViaWhatsApp(
+                            text:
+                                '📖 ${t('diary_title')} (${diary.cameraName}): ${diary.totalEvents} ${t('diary_events')} (${diary.videos} vídeos, ${diary.snapshots} fotos). ${t('diary_peak')}: ${diary.peakHourLabel}.',
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 6,
+                    children: [
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text('📊 ${diary.totalEvents} ${t('diary_events')}'),
+                      ),
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text('🎬 ${diary.videos} • 📸 ${diary.snapshots}'),
+                      ),
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text('⏰ ${t('diary_peak')}: ${diary.peakHourLabel}'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+
         // Hero AI Card
         Container(
           padding: const EdgeInsets.all(18),

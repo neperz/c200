@@ -132,8 +132,121 @@ export async function generateSirenPcma(durationSeconds = 5, volumePercent?: num
   }
 }
 
-export async function triggerCameraSiren(cameraId?: string, durationSeconds = 5): Promise<void> {
-  const pcma = await generateSirenPcma(durationSeconds);
+export async function generateFunSoundPcma(
+  sound: 'siren' | 'dog' | 'whistle' | 'chime' | 'voice',
+  durationSeconds = 5,
+  volumePercent?: number,
+): Promise<Buffer> {
+  if (sound === 'voice') {
+    return synthesizePortugueseTts('Olá! Já estou descendo para atender, só um instante por favor.');
+  }
+  if (sound === 'siren') {
+    return generateSirenPcma(durationSeconds, volumePercent);
+  }
+
+  const settings = loadSettings();
+  const volPct = Math.max(20, Math.min(250, volumePercent ?? settings.speakerVolume ?? 150));
+  const volGain = (volPct / 100).toFixed(2);
+  const sr = 8000;
+  const dur = sound === 'dog' ? 3.2 : sound === 'whistle' ? 2.4 : 2.6;
+  const totalSamples = Math.floor(sr * dur);
+  const pcm = Buffer.alloc(totalSamples * 2);
+
+  let phase = 0;
+  for (let i = 0; i < totalSamples; i++) {
+    const t = i / sr;
+    let val = 0;
+
+    if (sound === 'dog') {
+      // Three realistic guard-dog barks (bursts at 0.3s, 1.1s, 2.0s)
+      const bursts = [0.35, 1.15, 2.0];
+      for (const b of bursts) {
+        const dt = t - b;
+        if (dt >= 0 && dt < 0.28) {
+          const env = Math.sin((dt / 0.28) * Math.PI) * Math.exp(-dt * 4);
+          const f = 260 - 110 * (dt / 0.28) + 45 * Math.sin(2 * Math.PI * 38 * dt);
+          phase += (2 * Math.PI * f) / sr;
+          const bark = Math.sin(phase) * 0.7 + Math.sin(phase * 2.1) * 0.35 + (Math.random() - 0.5) * 0.25;
+          val += bark * env * 28000;
+        }
+      }
+    } else if (sound === 'whistle') {
+      // Playful ascending-descending pet whistle
+      const seg = t % 1.1;
+      if (t > 0.25 && seg < 0.75) {
+        const p = seg / 0.75;
+        const f = 1400 + 950 * Math.sin(p * Math.PI);
+        phase += (2 * Math.PI * f) / sr;
+        const env = Math.sin(p * Math.PI);
+        val = Math.sin(phase) * env * 25000;
+      }
+    } else if (sound === 'chime') {
+      // Pleasant 3-note chime (C5, E5, G5)
+      const notes: Array<[number, number]> = [
+        [0.3, 523.25],
+        [0.8, 659.25],
+        [1.3, 783.99],
+      ];
+      for (const [start, freq] of notes) {
+        const dt = t - start;
+        if (dt >= 0 && dt < 0.9) {
+          val += Math.sin(2 * Math.PI * freq * dt) * Math.exp(-dt * 4.5) * 18000;
+        }
+      }
+    }
+
+    const clamped = Math.max(-32767, Math.min(32767, Math.round(val)));
+    pcm.writeInt16LE(clamped, i * 2);
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'c200-fun-'));
+  const inRaw = path.join(tmpDir, 'sound.raw');
+  const outFile = path.join(tmpDir, 'sound.alaw');
+  try {
+    fs.writeFileSync(inRaw, pcm);
+    await new Promise<void>((resolve, reject) => {
+      const p = spawn(
+        'ffmpeg',
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-y',
+          '-f',
+          's16le',
+          '-ar',
+          '8000',
+          '-ac',
+          '1',
+          '-i',
+          inRaw,
+          '-af',
+          `adelay=300:all=1,apad=pad_dur=0.6,volume=${volGain},alimiter=limit=0.95`,
+          '-f',
+          'alaw',
+          '-acodec',
+          'pcm_alaw',
+          outFile,
+        ],
+        { stdio: ['ignore', 'ignore', 'pipe'] },
+      );
+      let err = '';
+      p.stderr.on('data', (c: Buffer) => (err += c.toString()));
+      p.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(err.trim() || `ffmpeg ${code}`))));
+    });
+    return fs.readFileSync(outFile);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+export async function triggerCameraSiren(
+  cameraId?: string,
+  durationSeconds = 5,
+  soundOverride?: 'siren' | 'dog' | 'whistle' | 'chime' | 'voice',
+): Promise<void> {
+  const sound = soundOverride ?? loadSettings().alarmSound ?? 'siren';
+  const pcma = await generateFunSoundPcma(sound, durationSeconds);
   await playPcmaOnCamera(pcma, cameraId);
 }
 

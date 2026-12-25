@@ -181,6 +181,11 @@ class HubStatus {
   final String aiModel;
   final int speakerVolume;
   final bool alarmArmed;
+  final String alarmSound; // siren | dog | voice
+  final bool privacyMode;
+  final bool patrolEnabled;
+  final bool soundDetectionEnabled;
+  final bool soundDetected;
 
   const HubStatus({
     required this.online,
@@ -197,6 +202,11 @@ class HubStatus {
     required this.aiModel,
     this.speakerVolume = 100,
     this.alarmArmed = false,
+    this.alarmSound = 'siren',
+    this.privacyMode = false,
+    this.patrolEnabled = false,
+    this.soundDetectionEnabled = false,
+    this.soundDetected = false,
   });
 
   factory HubStatus.demo() => const HubStatus(
@@ -220,6 +230,8 @@ class HubStatus {
     final ai = j['ai'] as Map<String, dynamic>? ?? const {};
     final audio = j['audio'] as Map<String, dynamic>? ?? const {};
     final alarm = j['alarm'] as Map<String, dynamic>? ?? const {};
+    final smart = j['smart'] as Map<String, dynamic>? ?? const {};
+    final soundDetect = smart['soundDetection'] as Map<String, dynamic>? ?? const {};
     return HubStatus(
       online: j['ok'] == true,
       demoMode: false,
@@ -235,8 +247,43 @@ class HubStatus {
       aiModel: (ai['model'] ?? 'gemini-2.5-flash').toString(),
       speakerVolume: (audio['speakerVolume'] as num? ?? 100).toInt(),
       alarmArmed: alarm['armed'] == true,
+      alarmSound: (alarm['sound'] ?? 'siren').toString(),
+      privacyMode: smart['privacyMode'] == true,
+      patrolEnabled: smart['patrolEnabled'] == true,
+      soundDetectionEnabled: soundDetect['enabled'] == true,
+      soundDetected: soundDetect['soundDetected'] == true,
     );
   }
+}
+
+class DailyDiary {
+  final String date;
+  final String cameraName;
+  final int totalEvents;
+  final int videos;
+  final int snapshots;
+  final String peakHourLabel;
+  final List<String> aiHighlights;
+
+  const DailyDiary({
+    required this.date,
+    required this.cameraName,
+    required this.totalEvents,
+    required this.videos,
+    required this.snapshots,
+    required this.peakHourLabel,
+    required this.aiHighlights,
+  });
+
+  factory DailyDiary.fromJson(Map<String, dynamic> j) => DailyDiary(
+        date: (j['date'] ?? '').toString(),
+        cameraName: (j['cameraName'] ?? 'Tapo C200').toString(),
+        totalEvents: (j['totalEvents'] as num? ?? 0).toInt(),
+        videos: (j['videos'] as num? ?? 0).toInt(),
+        snapshots: (j['snapshots'] as num? ?? 0).toInt(),
+        peakHourLabel: (j['peakHourLabel'] ?? '--').toString(),
+        aiHighlights: (j['aiHighlights'] as List? ?? const []).map((e) => e.toString()).toList(),
+      );
 }
 
 class StorageDestination {

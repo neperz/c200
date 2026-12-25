@@ -36,6 +36,14 @@ import {
   synthesizePortugueseTts,
   triggerCameraSiren,
 } from './talk.js';
+import {
+  buildDailyDiary,
+  generateDailyTimelapse,
+  patrolManager,
+  setPrivacyMode,
+  soundDetector,
+  streamLiveAudioMp3,
+} from './smart.js';
 
 const PORT = Number(process.env.PORT || 8787);
 const app = express();
@@ -134,7 +142,13 @@ app.get('/api/status', async (_req, res) => {
     alarm: {
       armed: settings.alarmArmed,
       autoSiren: settings.alarmAutoSiren,
+      sound: settings.alarmSound,
       lastAlarmAt: storage.lastAlarmAt,
+    },
+    smart: {
+      privacyMode: settings.privacyMode,
+      patrolEnabled: settings.patrolEnabled,
+      soundDetection: soundDetector.getStatus(),
     },
   });
 });
@@ -219,6 +233,15 @@ app.delete('/api/cameras/:id', (req, res) => {
 app.get('/api/cameras/:id/mjpeg', (req, res) => {
   const quality = req.query.quality === 'mosaic' ? 'mosaic' : 'full';
   liveStreamHub.addClient(res, req.params.id, quality);
+});
+
+app.get('/api/cameras/:id/audio', (req, res) => {
+  streamLiveAudioMp3(res, req.params.id);
+});
+
+app.get('/api/live/audio', (req, res) => {
+  const cameraId = req.query.cameraId ? String(req.query.cameraId) : undefined;
+  streamLiveAudioMp3(res, cameraId);
 });
 
 app.get('/api/cameras/:id/snapshot', async (req, res) => {
@@ -500,25 +523,30 @@ app.post('/api/talk/tts', async (req, res) => {
   }
 });
 
-// Alarm Mode & Siren
+// Alarm Mode, Fun Sounds, Privacy, Patrol, Sound Detector, Timelapse & Daily Diary
 app.post('/api/alarm/arm', (req, res) => {
   const armed = Boolean(req.body?.armed);
   const autoSiren = req.body?.autoSiren !== undefined ? Boolean(req.body.autoSiren) : undefined;
+  const alarmSound = req.body?.alarmSound;
   const patch: Record<string, unknown> = { alarmArmed: armed };
   if (autoSiren !== undefined) patch.alarmAutoSiren = autoSiren;
+  if (alarmSound === 'siren' || alarmSound === 'dog' || alarmSound === 'voice') {
+    patch.alarmSound = alarmSound;
+  }
   const next = saveSettings(patch);
-  if (armed && !next.recordingEnabled) {
+  if (armed && !next.recordingEnabled && !next.privacyMode) {
     saveSettings({ recordingEnabled: true });
     storageRecorder.start();
   }
-  res.json({ ok: true, armed: next.alarmArmed, autoSiren: next.alarmAutoSiren });
+  res.json({ ok: true, armed: next.alarmArmed, autoSiren: next.alarmAutoSiren, sound: next.alarmSound });
 });
 
 app.post('/api/alarm/siren', async (req, res) => {
   try {
     const cameraId = req.body?.cameraId ? String(req.body.cameraId) : undefined;
     const durationSeconds = Number(req.body?.durationSeconds || 5);
-    await triggerCameraSiren(cameraId, durationSeconds);
+    const sound = req.body?.sound as 'siren' | 'dog' | 'whistle' | 'chime' | 'voice' | undefined;
+    await triggerCameraSiren(cameraId, durationSeconds, sound);
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
@@ -528,6 +556,46 @@ app.post('/api/alarm/siren', async (req, res) => {
 app.post('/api/alarm/siren/stop', (_req, res) => {
   stopActiveAudio();
   res.json({ ok: true });
+});
+
+app.post('/api/privacy/toggle', async (req, res) => {
+  try {
+    const enabled = Boolean(req.body?.enabled);
+    const cameraId = req.body?.cameraId ? String(req.body.cameraId) : undefined;
+    await setPrivacyMode(enabled, cameraId);
+    res.json({ ok: true, privacyMode: enabled });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/patrol/toggle', (req, res) => {
+  const enabled = Boolean(req.body?.enabled);
+  saveSettings({ patrolEnabled: enabled });
+  if (enabled) patrolManager.start();
+  else patrolManager.stop();
+  res.json({ ok: true, patrolEnabled: enabled });
+});
+
+app.post('/api/sound-detect/toggle', (req, res) => {
+  const enabled = Boolean(req.body?.enabled);
+  saveSettings({ soundDetectionEnabled: enabled });
+  if (enabled) soundDetector.start();
+  else soundDetector.stop();
+  res.json({ ok: true, soundDetectionEnabled: enabled });
+});
+
+app.post('/api/timelapse/generate', async (_req, res) => {
+  try {
+    const result = await generateDailyTimelapse();
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.get('/api/ai/daily-diary', (_req, res) => {
+  res.json({ ok: true, diary: buildDailyDiary() });
 });
 
 // AI Video Summary
@@ -587,6 +655,10 @@ app.put('/api/settings', (req, res) => {
     'speakerVolume',
     'alarmArmed',
     'alarmAutoSiren',
+    'alarmSound',
+    'privacyMode',
+    'patrolEnabled',
+    'soundDetectionEnabled',
     'accessToken',
     'recordingEnabled',
     'recordingMode',
@@ -657,7 +729,14 @@ app.listen(PORT, '0.0.0.0', () => {
   console.log(`C200 Hub rodando em:`);
   console.log(`  Local: http://localhost:${PORT}`);
   console.log(`  Rede:  http://${lanIp}:${PORT}`);
-  if (loadSettings().recordingEnabled) {
+  const s = loadSettings();
+  if (s.recordingEnabled && !s.privacyMode) {
     storageRecorder.start();
+  }
+  if (s.patrolEnabled && !s.privacyMode) {
+    patrolManager.start();
+  }
+  if (s.soundDetectionEnabled && !s.privacyMode) {
+    soundDetector.start();
   }
 });
