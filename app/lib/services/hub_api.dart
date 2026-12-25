@@ -530,6 +530,55 @@ class HubApi extends ChangeNotifier {
     }
   }
 
+  Future<void> deleteItems(Iterable<String> ids) async {
+    final idSet = ids.toSet();
+    if (idSet.isEmpty) return;
+    _timeline = _timeline.where((e) => !idSet.contains(e.id)).toList();
+    notifyListeners();
+    if (!isDemoMode) {
+      await Future.wait(
+        idSet.map(
+          (id) => http
+              .delete(Uri.parse(resolveUrl('/api/timeline/${Uri.encodeComponent(id)}')))
+              .timeout(const Duration(seconds: 6))
+              .catchError((_) => http.Response('', 500)),
+        ),
+      );
+    }
+  }
+
+  Future<void> nativeShareItems(List<TimelineItem> items) async {
+    if (items.isEmpty) return;
+    final lines = items.map((e) {
+      final kind = e.isVideo ? '🎬 Vídeo' : '📸 Foto';
+      final ai = e.aiSummary != null ? ' — ${e.aiSummary!.title}' : '';
+      return '$kind ${e.filename}$ai';
+    }).join('\n');
+    final text = 'Registros da câmera ${activeCamera.name} (${items.length}):\n$lines';
+
+    final files = <XFile>[];
+    for (final item in items.take(8)) {
+      if (item.isDemo) continue;
+      final url = item.isVideo ? item.thumbUrl : item.mediaUrl;
+      final bytes = await fetchSnapshotBytes(relativeUrl: url);
+      if (bytes != null && bytes.isNotEmpty) {
+        files.add(
+          XFile.fromData(
+            bytes,
+            mimeType: 'image/jpeg',
+            name: item.filename.replaceAll('.mp4', '.jpg'),
+          ),
+        );
+      }
+    }
+
+    if (files.isNotEmpty) {
+      await SharePlus.instance.share(ShareParams(files: files, text: text));
+    } else {
+      await SharePlus.instance.share(ShareParams(text: text));
+    }
+  }
+
   Future<AiSummary> summarizeItem(String itemId, {String? prompt}) async {
     if (isDemoMode) {
       await Future<void>.delayed(const Duration(milliseconds: 900));
