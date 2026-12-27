@@ -294,10 +294,11 @@ export async function generateDailyTimelapse(): Promise<{
   }
 }
 
-// 6. Daily Diary (Diário da Casa)
+// 6. Daily Diary (Diário da Casa — horário local de Brasília)
 export function buildDailyDiary() {
-  const today = new Date().toISOString().slice(0, 10);
-  const all = storageRecorder.listTimeline(300);
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const all = storageRecorder.listTimeline(1500, today);
   const todayItems = all.filter((i) => i.date === today);
   const videos = todayItems.filter((i) => i.type === 'video').length;
   const snapshots = todayItems.filter((i) => i.type === 'snapshot').length;

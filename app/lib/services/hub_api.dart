@@ -543,8 +543,8 @@ class HubApi extends ChangeNotifier {
         _timeline = _buildDemoTimeline();
       } else {
         final resp = await http
-            .get(Uri.parse(resolveUrl('/api/timeline?limit=250')))
-            .timeout(const Duration(seconds: 8));
+            .get(Uri.parse(resolveUrl('/api/timeline?limit=1500')), headers: _authHeaders())
+            .timeout(const Duration(seconds: 10));
         if (resp.statusCode == 200) {
           final data = jsonDecode(resp.body) as Map<String, dynamic>;
           _timeline = (data['items'] as List? ?? const [])

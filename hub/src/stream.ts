@@ -285,7 +285,7 @@ class LiveStreamHub {
     const cam = getCameraById(cameraId);
     const buf = await this.getSnapshotBuffer(cam.id);
     const now = new Date();
-    const dateStr = now.toISOString().slice(0, 10);
+    const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const timeStr = now
       .toTimeString()
       .slice(0, 8)

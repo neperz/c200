@@ -10,6 +10,13 @@ import {
 import { triggerCameraSiren } from './talk.js';
 import { sendEmailShare } from './share.js';
 
+function formatLocalDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 export interface AiSummaryRecord {
   id: string;
   title: string;
@@ -339,13 +346,16 @@ class StorageRecorder {
 
     // Skip the most recent file if currently being written (mtime < 5s)
     const now = Date.now();
-    for (const file of files.slice(0, 60)) {
+    let generated = 0;
+    for (const file of files.slice(0, 120)) {
+      if (generated >= 10) break;
       const fullPath = path.join(recordingsDir, file);
       const stat = fs.statSync(fullPath);
       if (now - stat.mtimeMs < 5000 || stat.size < 10_000) continue;
 
       const thumbPath = path.join(thumbsDir, file.replace(/\.mp4$/, '.jpg'));
       if (fs.existsSync(thumbPath)) continue;
+      generated++;
 
       await new Promise<void>((resolve) => {
         const p = spawn(
@@ -466,7 +476,7 @@ class StorageRecorder {
     fs.writeFileSync(SUMMARIES_FILE, JSON.stringify(all, null, 2), 'utf-8');
   }
 
-  public listTimeline(limit = 200): TimelineItem[] {
+  public listTimeline(limit = 1500, dateFilter?: string): TimelineItem[] {
     const summaries = this.loadSummaries();
     const settings = loadSettings();
     const { recordingsDir, snapshotsDir, thumbsDir } = getStorageDirs(settings);
@@ -482,10 +492,12 @@ class StorageRecorder {
         // Skip actively-written file if too small or modified in last 2s
         if (st.size < 10_000 || now - st.mtimeMs < 2000) continue;
 
-        const m = /^(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})\.mp4$/.exec(f);
-        const date = m ? m[1] : st.mtime.toISOString().slice(0, 10);
+        const m = /^(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})/.exec(f);
+        const date = m ? m[1] : formatLocalDate(st.mtime);
+        if (dateFilter && date !== dateFilter) continue;
+        // Parse filename in local Brasilia timezone (America/Sao_Paulo = -03:00)
         const timestamp = m
-          ? new Date(`${m[1]}T${m[2]}:${m[3]}:${m[4]}`).toISOString()
+          ? new Date(`${m[1]}T${m[2]}:${m[3]}:${m[4]}-03:00`).toISOString()
           : st.mtime.toISOString();
 
         const id = `vid__${f}`;

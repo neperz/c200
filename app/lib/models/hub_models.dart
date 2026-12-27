@@ -47,7 +47,8 @@ class AiSummary {
             .whereType<Map<String, dynamic>>()
             .map(AiEvent.fromJson)
             .toList(),
-        generatedAt: DateTime.tryParse((j['generatedAt'] ?? '').toString()) ?? DateTime.now(),
+        generatedAt:
+            (DateTime.tryParse((j['generatedAt'] ?? '').toString()) ?? DateTime.now()).toLocal(),
         provider: (j['provider'] ?? 'demo').toString(),
       );
 }
@@ -99,7 +100,8 @@ class TimelineItem {
         id: (j['id'] ?? '').toString(),
         type: (j['type'] ?? 'video').toString(),
         date: (j['date'] ?? '').toString(),
-        timestamp: DateTime.tryParse((j['timestamp'] ?? '').toString()) ?? DateTime.now(),
+        timestamp:
+            (DateTime.tryParse((j['timestamp'] ?? '').toString()) ?? DateTime.now()).toLocal(),
         filename: (j['filename'] ?? '').toString(),
         sizeBytes: (j['sizeBytes'] as num? ?? 0).toInt(),
         durationSeconds: (j['durationSeconds'] as num?)?.toInt(),

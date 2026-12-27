@@ -415,9 +415,12 @@ app.post('/api/ptz/presets/:token/goto', async (req, res) => {
 
 // Storage & Timeline (Google Photos style)
 app.get('/api/timeline', async (req, res) => {
-  await storageRecorder.generateMissingThumbnails().catch(() => {});
-  const limit = Math.min(500, Math.max(10, Number(req.query.limit || 200)));
-  const items = storageRecorder.listTimeline(limit);
+  storageRecorder.generateMissingThumbnails().catch(() => {});
+  const limit = Math.min(3000, Math.max(10, Number(req.query.limit || 1500)));
+  const dateFilter = typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+    ? req.query.date
+    : undefined;
+  const items = storageRecorder.listTimeline(limit, dateFilter);
   res.json({ ok: true, items, storage: storageRecorder.getStatus() });
 });
 
