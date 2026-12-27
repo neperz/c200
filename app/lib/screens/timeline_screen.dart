@@ -25,6 +25,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
   String _scrubLabel = '';
   bool _selectionMode = false;
   final Set<String> _selectedIds = <String>{};
+  String? _lastSelectedId;
   bool _busyBatch = false;
 
   @override
@@ -106,15 +107,49 @@ class _TimelineScreenState extends State<TimelineScreen> {
     return map;
   }
 
-  void _toggleSelect(String id) {
+  void _toggleSelect(String id, List<TimelineItem> visible) {
     HapticFeedback.selectionClick();
+    final shiftHeld = HardwareKeyboard.instance.isShiftPressed;
     setState(() {
+      if (shiftHeld && _lastSelectedId != null) {
+        final a = visible.indexWhere((e) => e.id == _lastSelectedId);
+        final b = visible.indexWhere((e) => e.id == id);
+        if (a != -1 && b != -1) {
+          final start = a < b ? a : b;
+          final end = a < b ? b : a;
+          _selectionMode = true;
+          for (var i = start; i <= end; i++) {
+            _selectedIds.add(visible[i].id);
+          }
+          _lastSelectedId = id;
+          return;
+        }
+      }
+
       if (_selectedIds.contains(id)) {
         _selectedIds.remove(id);
-        if (_selectedIds.isEmpty) _selectionMode = false;
+        if (_selectedIds.isEmpty) {
+          _selectionMode = false;
+          _lastSelectedId = null;
+        }
       } else {
         _selectionMode = true;
         _selectedIds.add(id);
+        _lastSelectedId = id;
+      }
+    });
+  }
+
+  void _selectRangeBetweenSelected(List<TimelineItem> visible) {
+    final indices = <int>[];
+    for (var i = 0; i < visible.length; i++) {
+      if (_selectedIds.contains(visible[i].id)) indices.add(i);
+    }
+    if (indices.length < 2) return;
+    HapticFeedback.mediumImpact();
+    setState(() {
+      for (var i = indices.first; i <= indices.last; i++) {
+        _selectedIds.add(visible[i].id);
       }
     });
   }
@@ -123,6 +158,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
     setState(() {
       _selectionMode = false;
       _selectedIds.clear();
+      _lastSelectedId = null;
     });
   }
 
@@ -251,6 +287,11 @@ class _TimelineScreenState extends State<TimelineScreen> {
                     style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
                   ),
                 ),
+                if (selected.length >= 2)
+                  TextButton(
+                    onPressed: () => _selectRangeBetweenSelected(items),
+                    child: const Text('Intervalo'),
+                  ),
                 TextButton(
                   onPressed: () {
                     setState(() {
@@ -466,13 +507,14 @@ class _TimelineScreenState extends State<TimelineScreen> {
                                           selectionMode: _selectionMode,
                                           selected: isSelected,
                                           onTap: () {
-                                            if (_selectionMode) {
-                                              _toggleSelect(item.id);
+                                            if (_selectionMode || HardwareKeyboard.instance.isShiftPressed) {
+                                              _toggleSelect(item.id, items);
                                             } else {
+                                              _lastSelectedId = item.id;
                                               _openItemModal(item);
                                             }
                                           },
-                                          onLongPress: () => _toggleSelect(item.id),
+                                          onLongPress: () => _toggleSelect(item.id, items),
                                         );
                                       },
                                       childCount: entry.value.length,
