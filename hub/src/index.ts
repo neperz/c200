@@ -413,15 +413,23 @@ app.post('/api/ptz/presets/:token/goto', async (req, res) => {
   }
 });
 
-// Storage & Timeline (Google Photos style)
+// Storage & Timeline (Google Photos infinite scroll + day filter)
 app.get('/api/timeline', async (req, res) => {
   storageRecorder.generateMissingThumbnails().catch(() => {});
-  const limit = Math.min(3000, Math.max(10, Number(req.query.limit || 1500)));
+  const limit = Math.min(500, Math.max(20, Number(req.query.limit || 120)));
+  const offset = Math.max(0, Number(req.query.offset || 0));
   const dateFilter = typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
     ? req.query.date
     : undefined;
-  const items = storageRecorder.listTimeline(limit, dateFilter);
-  res.json({ ok: true, items, storage: storageRecorder.getStatus() });
+  const page = storageRecorder.listTimelinePage(limit, offset, dateFilter);
+  res.json({
+    ok: true,
+    items: page.items,
+    total: page.total,
+    hasMore: page.hasMore,
+    availableDates: page.availableDates,
+    storage: storageRecorder.getStatus(),
+  });
 });
 
 app.post('/api/recording/toggle', (req, res) => {

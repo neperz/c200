@@ -30,6 +30,11 @@ class HubApi extends ChangeNotifier {
   String _activeStorageBaseDir = '';
   DailyDiary? _dailyDiary;
   bool _loadingTimeline = false;
+  bool _loadingMoreTimeline = false;
+  bool _hasMoreTimeline = false;
+  int _timelineTotal = 0;
+  String? _timelineDateFilter;
+  List<Map<String, dynamic>> _timelineDates = [];
 
   String get hubUrl => _hubUrl;
   String get remoteHubUrl => _remoteHubUrl;
@@ -60,6 +65,11 @@ class HubApi extends ChangeNotifier {
   String get activeStorageBaseDir => _activeStorageBaseDir;
   DailyDiary? get dailyDiary => _dailyDiary;
   bool get loadingTimeline => _loadingTimeline;
+  bool get loadingMoreTimeline => _loadingMoreTimeline;
+  bool get hasMoreTimeline => _hasMoreTimeline;
+  int get timelineTotal => _timelineTotal;
+  String? get timelineDateFilter => _timelineDateFilter;
+  List<Map<String, dynamic>> get timelineDates => _timelineDates;
 
   static String _defaultHubUrl() {
     if (kIsWeb) {
@@ -535,15 +545,21 @@ class HubApi extends ChangeNotifier {
     return null;
   }
 
-  Future<void> fetchTimeline() async {
+  Future<void> fetchTimeline({String? dateFilter}) async {
+    _timelineDateFilter = dateFilter;
     _loadingTimeline = true;
     notifyListeners();
     try {
       if (isDemoMode) {
         _timeline = _buildDemoTimeline();
+        _timelineTotal = _timeline.length;
+        _hasMoreTimeline = false;
+        _timelineDates = [];
       } else {
+        final dateParam =
+            (dateFilter != null && dateFilter.isNotEmpty) ? '&date=${Uri.encodeQueryComponent(dateFilter)}' : '';
         final resp = await http
-            .get(Uri.parse(resolveUrl('/api/timeline?limit=1500')), headers: _authHeaders())
+            .get(Uri.parse(resolveUrl('/api/timeline?offset=0&limit=120$dateParam')), headers: _authHeaders())
             .timeout(const Duration(seconds: 10));
         if (resp.statusCode == 200) {
           final data = jsonDecode(resp.body) as Map<String, dynamic>;
@@ -551,12 +567,50 @@ class HubApi extends ChangeNotifier {
               .whereType<Map<String, dynamic>>()
               .map(TimelineItem.fromJson)
               .toList();
+          _timelineTotal = (data['total'] as num? ?? _timeline.length).toInt();
+          _hasMoreTimeline = data['hasMore'] == true;
+          _timelineDates = (data['availableDates'] as List? ?? const [])
+              .whereType<Map<String, dynamic>>()
+              .toList();
         }
       }
     } catch (_) {
       if (_timeline.isEmpty) _timeline = _buildDemoTimeline();
     } finally {
       _loadingTimeline = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> fetchMoreTimeline() async {
+    if (isDemoMode || _loadingMoreTimeline || _loadingTimeline || !_hasMoreTimeline) return;
+    _loadingMoreTimeline = true;
+    notifyListeners();
+    try {
+      final offset = _timeline.length;
+      final dateParam = (_timelineDateFilter != null && _timelineDateFilter!.isNotEmpty)
+          ? '&date=${Uri.encodeQueryComponent(_timelineDateFilter!)}'
+          : '';
+      final resp = await http
+          .get(
+            Uri.parse(resolveUrl('/api/timeline?offset=$offset&limit=120$dateParam')),
+            headers: _authHeaders(),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        final more = (data['items'] as List? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(TimelineItem.fromJson)
+            .toList();
+        final existingIds = _timeline.map((e) => e.id).toSet();
+        _timeline = [..._timeline, ...more.where((e) => !existingIds.contains(e.id))];
+        _timelineTotal = (data['total'] as num? ?? _timeline.length).toInt();
+        _hasMoreTimeline = data['hasMore'] == true;
+      }
+    } catch (_) {
+    } finally {
+      _loadingMoreTimeline = false;
       notifyListeners();
     }
   }

@@ -50,9 +50,13 @@ class _TimelineScreenState extends State<TimelineScreen> {
   }
 
   void _onScroll() {
-    if (_isScrubbing || !_scrollCtrl.hasClients) return;
+    if (!_scrollCtrl.hasClients) return;
     final max = _scrollCtrl.position.maxScrollExtent;
-    if (max <= 0) return;
+    // Infinite scroll: auto-load next page when approaching bottom
+    if (max > 0 && _scrollCtrl.offset >= max - 700 && widget.api.hasMoreTimeline) {
+      widget.api.fetchMoreTimeline();
+    }
+    if (_isScrubbing || max <= 0) return;
     final frac = (_scrollCtrl.offset / max).clamp(0.0, 1.0);
     if ((frac - _scrubFraction).abs() > 0.01) {
       setState(() => _scrubFraction = frac);
@@ -75,6 +79,12 @@ class _TimelineScreenState extends State<TimelineScreen> {
     if (_scrollCtrl.hasClients && _scrollCtrl.position.maxScrollExtent > 0) {
       _scrollCtrl.jumpTo(frac * _scrollCtrl.position.maxScrollExtent);
     }
+  }
+
+  String _friendlyDateKey(String ymd) {
+    final dt = DateTime.tryParse('${ymd}T12:00:00');
+    if (dt == null) return ymd;
+    return _friendlyDay(dt);
   }
 
   String _friendlyDay(DateTime dt) {
@@ -269,7 +279,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
                     child: Row(
                       children: [
                         _FilterPill(
-                          label: '${widget.prefs.t('filter_all')} (${widget.api.timeline.length})',
+                          label: '${widget.prefs.t('filter_all')} (${widget.api.timelineTotal > 0 ? widget.api.timelineTotal : widget.api.timeline.length})',
                           selected: _filter == 'all',
                           onTap: () => setState(() => _filter = 'all'),
                         ),
@@ -326,6 +336,49 @@ class _TimelineScreenState extends State<TimelineScreen> {
                     icon: const Icon(Icons.checklist_rounded, color: AppTheme.cyan),
                   ),
                 ],
+              ],
+            ),
+          ),
+
+        // Day jump chips (Hoje / Ontem / 25 dez...) for instant jump across days
+        if (!_selectionMode && widget.api.timelineDates.length > 1)
+          SizedBox(
+            height: 36,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(
+                      '📅 ${widget.prefs.t('filter_all')}',
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                    ),
+                    selected: widget.api.timelineDateFilter == null,
+                    onSelected: (_) {
+                      widget.api.fetchTimeline(dateFilter: null);
+                      if (_scrollCtrl.hasClients) _scrollCtrl.jumpTo(0);
+                    },
+                  ),
+                ),
+                for (final d in widget.api.timelineDates)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text(
+                        '${_friendlyDateKey(d['date'].toString())} (${d['count']})',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                      ),
+                      selected: widget.api.timelineDateFilter == d['date'].toString(),
+                      onSelected: (_) {
+                        widget.api.fetchTimeline(dateFilter: d['date'].toString());
+                        if (_scrollCtrl.hasClients) _scrollCtrl.jumpTo(0);
+                      },
+                    ),
+                  ),
               ],
             ),
           ),
@@ -427,7 +480,31 @@ class _TimelineScreenState extends State<TimelineScreen> {
                                   ),
                                 ),
                               ],
-                              const SliverToBoxAdapter(child: SizedBox(height: 60)),
+                              SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 24),
+                                  child: Center(
+                                    child: widget.api.loadingMoreTimeline
+                                        ? const SizedBox(
+                                            width: 24,
+                                            height: 24,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2.5,
+                                              color: AppTheme.cyan,
+                                            ),
+                                          )
+                                        : widget.api.hasMoreTimeline
+                                            ? OutlinedButton.icon(
+                                                onPressed: widget.api.fetchMoreTimeline,
+                                                icon: const Icon(Icons.expand_more_rounded),
+                                                label: Text(
+                                                  '${widget.api.timeline.length} / ${widget.api.timelineTotal}',
+                                                ),
+                                              )
+                                            : const SizedBox(height: 24),
+                                  ),
+                                ),
+                              ),
                             ],
                           ),
                         ),

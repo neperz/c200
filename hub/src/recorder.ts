@@ -476,6 +476,35 @@ class StorageRecorder {
     fs.writeFileSync(SUMMARIES_FILE, JSON.stringify(all, null, 2), 'utf-8');
   }
 
+  public listTimelinePage(
+    limit = 120,
+    offset = 0,
+    dateFilter?: string,
+  ): {
+    items: TimelineItem[];
+    total: number;
+    hasMore: boolean;
+    availableDates: Array<{ date: string; count: number }>;
+  } {
+    const all = this.listTimeline(100_000);
+    const dateCounts = new Map<string, number>();
+    for (const item of all) {
+      dateCounts.set(item.date, (dateCounts.get(item.date) ?? 0) + 1);
+    }
+    const availableDates = Array.from(dateCounts.entries())
+      .sort((a, b) => (a[0] < b[0] ? 1 : -1))
+      .map(([date, count]) => ({ date, count }));
+
+    const filtered = dateFilter ? all.filter((i) => i.date === dateFilter) : all;
+    const slice = filtered.slice(offset, offset + limit);
+    return {
+      items: slice,
+      total: filtered.length,
+      hasMore: offset + slice.length < filtered.length,
+      availableDates,
+    };
+  }
+
   public listTimeline(limit = 1500, dateFilter?: string): TimelineItem[] {
     const summaries = this.loadSummaries();
     const settings = loadSettings();
