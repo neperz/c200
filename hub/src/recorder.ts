@@ -46,6 +46,8 @@ class StorageRecorder {
   private motionWatcher: ChildProcess | null = null;
   private motionCooldownTimer: NodeJS.Timeout | null = null;
   private motionMaxTimer: NodeJS.Timeout | null = null;
+  private motionWatchdogInterval: NodeJS.Timeout | null = null;
+  private lastMotionFrameAt = 0;
   private lastMotionAt = 0;
   private lastAlarmAt = 0;
   private isStopping = false;
@@ -102,6 +104,8 @@ class StorageRecorder {
       'error',
       '-rtsp_transport',
       'tcp',
+      '-rw_timeout',
+      '10000000',
       '-i',
       rtspUrl,
       '-c:v',
@@ -160,6 +164,8 @@ class StorageRecorder {
       'error',
       '-rtsp_transport',
       'tcp',
+      '-rw_timeout',
+      '10000000',
       '-i',
       rtspUrl,
       '-vf',
@@ -172,12 +178,23 @@ class StorageRecorder {
 
     const watcher = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
     this.motionWatcher = watcher;
+    this.lastMotionFrameAt = Date.now();
+
+    if (!this.motionWatchdogInterval) {
+      this.motionWatchdogInterval = setInterval(() => {
+        if (this.motionWatcher && Date.now() - this.lastMotionFrameAt > 30_000) {
+          console.error('[motion] watchdog: no frames for >30s, killing frozen ffmpeg watcher');
+          this.motionWatcher.kill('SIGKILL');
+        }
+      }, 15_000);
+    }
 
     let buf = Buffer.alloc(0);
     let prevFrame: Buffer | null = null;
     let consecutiveHits = 0;
 
     watcher.stdout.on('data', (chunk: Buffer) => {
+      this.lastMotionFrameAt = Date.now();
       buf = Buffer.concat([buf, chunk]);
       while (buf.length >= frameBytes) {
         const frame = buf.subarray(0, frameBytes);
@@ -309,19 +326,31 @@ class StorageRecorder {
       this.motionMaxTimer = null;
     }
     if (this.proc) {
-      this.proc.kill('SIGINT');
+      const target = this.proc;
+      target.kill('SIGINT');
+      setTimeout(() => {
+        if (this.proc === target && !target.killed) {
+          console.error('[recorder] clip ffmpeg ignored SIGINT, forcing SIGKILL');
+          target.kill('SIGKILL');
+          this.proc = null;
+        }
+      }, 4000);
     }
   }
 
   public stop() {
     this.isStopping = true;
     this.stopMotionClip();
+    if (this.motionWatchdogInterval) {
+      clearInterval(this.motionWatchdogInterval);
+      this.motionWatchdogInterval = null;
+    }
     if (this.motionWatcher) {
-      this.motionWatcher.kill('SIGTERM');
+      this.motionWatcher.kill('SIGKILL');
       this.motionWatcher = null;
     }
     if (this.proc) {
-      this.proc.kill('SIGINT');
+      this.proc.kill('SIGKILL');
       this.proc = null;
     }
   }

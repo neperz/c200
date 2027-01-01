@@ -85,6 +85,8 @@ class CameraStreamInstance {
       'error',
       '-rtsp_transport',
       'tcp',
+      '-rw_timeout',
+      '10000000',
       '-fflags',
       'nobuffer',
       '-flags',
